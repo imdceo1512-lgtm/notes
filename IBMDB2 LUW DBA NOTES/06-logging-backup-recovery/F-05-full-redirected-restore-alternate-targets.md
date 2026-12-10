@@ -183,6 +183,37 @@ db2 "RESTORE DATABASE LABDB ABORT"
 
 ---
 
+### Branch 2: In-Place Database Rename & Path Relocation (`db2relocatedb`)
+*Use when:* Renaming an existing/cloned database (`DB_NAME`), moving `DB_PATH`, `STORAGE_PATH`, or `LOG_DIR` on disk (e.g., after VM/SAN cloning) **without** reading a backup image.
+*Target:* Linux Shell (`db2inst1`, `SYSADM`)
+
+```bash
+# Precheck: Database must be cleanly deactivated with zero connections!
+db2 "FORCE APPLICATIONS ALL"
+db2 "DEACTIVATE DATABASE LABDB"
+db2 "LIST ACTIVE DATABASES"   # Expect SQL1611W (no active databases)
+
+# Create relocation configuration file (/tmp/relocate_qadb.cfg)
+cat <<'EOF' > /tmp/relocate_qadb.cfg
+DB_NAME=LABDB,QADB
+DB_PATH=/db2dbpath,/qa_dbpath
+INSTANCE=db2inst1,db2inst1
+STORAGE_PATH=/db2data,/qa_data
+LOG_DIR=/db2logs/NODE0000/LOGSTREAM0000/,/qa_logs/NODE0000/LOGSTREAM0000/
+EOF
+
+# Move/copy deactivated files to target paths (if changing paths), then run db2relocatedb:
+db2relocatedb -f /tmp/relocate_qadb.cfg
+
+# Postcheck: Verify new catalog entry and connection
+db2 "LIST DB DIRECTORY"
+db2 "CONNECT TO QADB"
+db2 "CONNECT RESET"
+```
+- **Rollback / Escalation Boundary:** Keep a copy of the original `relocate.cfg` before moving directories; if `db2relocatedb` fails mid-validation before modifying control files, fix the path mismatch in `relocate.cfg` and re-run (never run `db2relocatedb` against an active database).
+
+---
+
 ## 6. Worked Example
 
 ### Realistic Scenario: Recovering from `SQL1051N` Missing Path During Alternate-Host Restore
@@ -331,6 +362,7 @@ db2 "TERMINATE"
 - [ ] Generate redirect script: `RESTORE DB <SRC> FROM <dir> TAKEN AT <ts> ON '<data>' DBPATH ON '<dbp>' INTO <TGT> LOGTARGET '<ext>' NEWLOGPATH '<logs>' REDIRECT GENERATE SCRIPT <file.clp>`.
 - [ ] Run redirect script: `db2 -tvf <file.clp>`.
 - [ ] Abort paused redirect: `db2 "RESTORE DB <SRC> ABORT"`.
+- [ ] In-place DB rename/path relocation: `db2relocatedb -f <relocate.cfg>`.
 - [ ] Isolate cloned DB CFG: `UPDATE DB CFG FOR <TGT> USING LOGARCHMETH1 DISK:<isolated_arch> HADR_LOCAL_HOST NULL HADR_REMOTE_HOST NULL`.
 
 ### Related Lessons:
@@ -342,3 +374,4 @@ db2 "TERMINATE"
 ### Authoritative References:
 - [IBM Documentation: RESTORE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-restore-database)
 - [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)
+- [IBM Documentation: `db2relocatedb` — Relocate database command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2relocatedb-relocate-database-command)

@@ -163,6 +163,30 @@ If an online tablespace PIT rollforward fails because `PIT < MRT` (`SQL1265N`/`S
 
 ---
 
+### Branch 3: Recovering an Accidentally Dropped Table (`DROPPED TABLE RECOVERY`)
+*Use when:* A table in a tablespace with `DROPPED TABLE RECOVERY ON` was accidentally `DROP TABLE`d and you want to extract its pre-drop data during tablespace rollforward without rolling back the entire production database.
+
+```bash
+# 1. Precheck: Verify DROPPED TABLE RECOVERY was enabled BEFORE the drop, and find Backup ID + DDL
+db2 "SELECT TBSP_NAME, DROP_RECOVERY FROM TABLE(MON_GET_TABLESPACE('USERSPACE1', -2))"
+db2 "LIST HISTORY DROPPED TABLE ALL FOR DB LABDB"
+# Copy the exact 14-char Backup ID (e.g., 000000000000a10000020004) and saved CREATE TABLE DDL!
+
+# 2. Restore the tablespace from a backup taken BEFORE the DROP TABLE (ideally into an isolated clone DB!)
+mkdir -p /tmp/dropped_exp
+db2 "RESTORE DATABASE LABDB TABLESPACE (USERSPACE1) FROM /db2bkp TAKEN AT 20261210100000 WITHOUT PROMPTING"
+
+# 3. Roll forward and extract the dropped table rows to flat files in /tmp/dropped_exp
+db2 "ROLLFORWARD DATABASE LABDB TO END OF LOGS AND STOP TABLESPACE (USERSPACE1) \
+     RECOVER DROPPED TABLE 000000000000a10000020004 TO /tmp/dropped_exp"
+
+# 4. Recreate table using the DDL from LIST HISTORY DROPPED TABLE, then reload extracted data
+db2 "IMPORT FROM /tmp/dropped_exp/NODE0000/data OF DEL INSERT INTO app.orders"
+```
+- **Boundary:** If `DROPPED TABLE RECOVERY` was `OFF` when `DROP TABLE` ran, `LIST HISTORY DROPPED TABLE` has no entry—fall back to a **full database PIT restore** (`F-05` + `F-07`) into an alternate database!
+
+---
+
 ## 6. Worked Example
 
 ### Realistic Scenario: Recovering `TS_ORDERS` Online While `TS_CUSTOMERS` Stays Live
@@ -309,6 +333,7 @@ db2 "TERMINATE"
 - [ ] Online tablespace restore: `RESTORE DB <DB> TABLESPACE (<TS>) ONLINE FROM <dir> TAKEN AT <ts> WITHOUT PROMPTING`.
 - [ ] Online tablespace rollforward: `ROLLFORWARD DB <DB> TO END OF LOGS AND COMPLETE TABLESPACE (<TS>) ONLINE`.
 - [ ] Check states: `SELECT TBSP_ID, TBSP_NAME, TBSP_STATE FROM TABLE(MON_GET_TABLESPACE('', -2))`.
+- [ ] Dropped table recovery: `ALTER TABLESPACE <TS> DROPPED TABLE RECOVERY ON` -> `LIST HISTORY DROPPED TABLE ALL` -> `ROLLFORWARD ... RECOVER DROPPED TABLE <id> TO <dir>`.
 - [ ] Selective DB rebuild: `RESTORE DB <DB> REBUILD WITH TABLESPACE (SYSCATSPACE, <TS>) FROM <dir> TAKEN AT <ts>`.
 
 ### Related Lessons:
@@ -320,3 +345,4 @@ db2 "TERMINATE"
 - [IBM Documentation: RESTORE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-restore-database)
 - [IBM Documentation: MON_GET_TABLESPACE table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-tablespace)
 - [IBM Documentation: ROLLFORWARD DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-rollforward-command)
+- [IBM Documentation: Recovering a dropped table](https://www.ibm.com/docs/en/db2/12.1?topic=data-recovering-dropped-table)

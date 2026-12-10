@@ -94,6 +94,10 @@ This index organizes the core CLI commands, SQL statements, table functions, and
 | `ROLLFORWARD DATABASE` | Roll forward logs to end or point in time | `db2 "ROLLFORWARD DATABASE LABDB TO END OF LOGS AND COMPLETE"` / `db2 "ROLLFORWARD DATABASE LABDB TO 2026-12-10-14.30.00.000000 USING LOCAL TIME AND COMPLETE"` | [F-07](06-logging-backup-recovery/F-07-rollforward-end-of-logs-pit-missing-logs.md) |
 | `ROLLFORWARD QUERY STATUS` | Inspect rollforward progress & MRT | `db2 "ROLLFORWARD DATABASE LABDB QUERY STATUS"` | [F-07](06-logging-backup-recovery/F-07-rollforward-end-of-logs-pit-missing-logs.md) |
 | `LIST HISTORY BACKUP` | Query recovery history entries | `db2 "LIST HISTORY BACKUP ALL FOR LABDB"` | [F-02](06-logging-backup-recovery/F-02-rpo-rto-backup-design-retention-rehearsal.md), [F-04](06-logging-backup-recovery/F-04-backup-execution-progress-history-db2ckbkp.md) |
+| `db2relocatedb` | Rename DB or relocate paths in place | `db2relocatedb -f /tmp/relocate_qadb.cfg` | [F-05](06-logging-backup-recovery/F-05-full-redirected-restore-alternate-targets.md) |
+| `db2inidb` | Initialize mounted SAN/mirror snapshot clone | `db2inidb LABDB AS SNAPSHOT` | [F-03](06-logging-backup-recovery/F-03-backup-types-offline-online-incr-delta-tbsp-load-snap.md) |
+| `RESTART DATABASE` / `AUTORESTART` | Trigger crash recovery after ungraceful shutdown | `db2 "RESTART DATABASE LABDB [WRITE RESUME]"` | [F-09](06-logging-backup-recovery/F-09-recovery-failure-drills-decision-trees-rto.md) |
+| `RECOVER DROPPED TABLE` | Extract dropped table during tablespace rollforward | `db2 "ROLLFORWARD DB LABDB TO END OF LOGS AND STOP TABLESPACE (USERSPACE1) RECOVER DROPPED TABLE <id> TO /tmp/exp"` | [F-08](06-logging-backup-recovery/F-08-tablespace-backup-recovery-mrt.md) |
 
 ---
 

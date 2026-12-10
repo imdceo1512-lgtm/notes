@@ -146,6 +146,11 @@ db2 "SET WRITE SUSPEND FOR DATABASE"
 db2 "SET WRITE RESUME FOR DATABASE"
 db2 "CONNECT RESET"
 
+# 3c-post (On cloned/DR target host after mounting snapshot): Initialize snapshot/mirror clone
+# Choose AS SNAPSHOT (keeps clone in rollforward-pending if logs needed) or AS MIRROR (for split-mirror recovery)
+db2inidb LABDB AS SNAPSHOT
+# Or on an HADR standby initialized from split-mirror snapshot: db2inidb LABDB AS STANDBY
+
 # 3d. Vendor Media Backup (e.g. IBM Storage Protect / NetBackup / Rubrik shared library)
 db2 "BACKUP DATABASE LABDB ONLINE LOAD /usr/tivoli/tsm/tdp_db2/libtdpdb264.so OPEN 4 SESSIONS OPTIONS '@tsm.opt' INCLUDE LOGS"
 ```
@@ -317,6 +322,7 @@ db2 "TERMINATE"
 - [ ] Online Delta: `db2 "BACKUP DATABASE <DB> ONLINE INCREMENTAL DELTA TO <path> COMPRESS INCLUDE LOGS"`.
 - [ ] Online Tablespace: `db2 "BACKUP DATABASE <DB> TABLESPACE (<TS>) ONLINE TO <path> COMPRESS INCLUDE LOGS"`.
 - [ ] Snapshot Freeze/Resume: `SET WRITE SUSPEND FOR DATABASE` -> Snap -> `SET WRITE RESUME FOR DATABASE`.
+- [ ] Initialize Mounted Snapshot Clone: `db2inidb <DB> AS SNAPSHOT | MIRROR | STANDBY`.
 - [ ] History type codes: `F`=Offline Full, `N`=Online Full, `I`=Incremental, `E`=Delta, `Obj=P`=Tablespace.
 
 ### Related Lessons:
@@ -328,3 +334,4 @@ db2 "TERMINATE"
 ### Authoritative References:
 - [IBM Documentation: BACKUP DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-backup-database-command)
 - [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)
+- [IBM Documentation: `db2inidb` — Initialize a mirrored database command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2inidb-initialize-mirrored-database-command)

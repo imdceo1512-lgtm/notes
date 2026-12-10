@@ -141,6 +141,28 @@ echo "Measured RTO: ${RTO_SEC} seconds"
 
 ---
 
+### Branch 2: Crash Recovery (`AUTORESTART` & `RESTART DATABASE`) vs. Rollforward Recovery
+After an ungraceful instance crash (`kill -9`, OOM killer, or power loss), Db2 performs **Crash Recovery** (replaying local active logs forward, then rolling back uncommitted UOWs) rather than media `ROLLFORWARD`:
+```bash
+# Precheck: Inspect AUTORESTART setting and active recovery progress
+db2 "GET DB CFG FOR LABDB" | grep -i AUTORESTART
+db2pd -db LABDB -recovery
+
+# If AUTORESTART = ON (default): first CONNECT / ACTIVATE DATABASE triggers crash recovery automatically.
+# If AUTORESTART = OFF (returns SQL1015N "database is in an inconsistent state") or after crashed WRITE SUSPEND:
+db2 "RESTART DATABASE LABDB"
+# Or if database crashed while suspended for SAN snapshot (F-03):
+db2 "RESTART DATABASE LABDB WRITE RESUME"
+
+# Postcheck: Confirm database accepts connections cleanly
+db2 "CONNECT TO LABDB"
+db2 "SELECT CURRENT TIMESTAMP FROM SYSIBM.SYSDUMMY1"
+db2 "CONNECT RESET"
+```
+- **Escalation Boundary:** Never delete active transaction logs (`S*.LOG`) from `LOGPATH` to "clear" `SQL1015N`—if an active log is missing or damaged during crash recovery, escalate to a **Full Restore + Rollforward** (`F-05` + `F-07`).
+
+---
+
 ## 6. Worked Example
 
 ### Realistic Scenario: Dual-Fault DR Drill (Corrupt Latest Delta + Missing Log)
@@ -288,6 +310,7 @@ db2 "TERMINATE"
 - [ ] Check rollforward state: `db2 "ROLLFORWARD DB <DB> QUERY STATUS"`.
 - [ ] Watch live recovery/undo progress: `db2pd -db <DB> -recovery -repeat 5 4`.
 - [ ] Supply found missing logs: `ROLLFORWARD DB <DB> TO END OF LOGS OVERFLOW LOG PATH ('<stage_dir>')`.
+- [ ] Crash recovery (when `AUTORESTART=OFF` / `SQL1015N`): `db2 "RESTART DATABASE <DB> [WRITE RESUME]"`.
 - [ ] Finalize ONLY when ready: `db2 "ROLLFORWARD DB <DB> COMPLETE"`.
 
 ### Related Lessons:
@@ -300,3 +323,4 @@ db2 "TERMINATE"
 - [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)
 - [IBM Documentation: db2pd — Monitor and troubleshoot Db2 database](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)
 - [IBM Documentation: ROLLFORWARD DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-rollforward-command)
+- [IBM Documentation: RESTART DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-restart-database-command)
