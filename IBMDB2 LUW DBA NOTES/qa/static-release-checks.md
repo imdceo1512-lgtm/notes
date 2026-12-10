@@ -95,8 +95,8 @@
 Automated validation scripts (`validate_course.ps1`, `fix_and_build_html.ps1`, and `finalize_qa_and_zip.ps1`) ran against the complete package at `C:\Users\HP\.gemini\antigravity\scratch\IBMDB2 LUW DBA NOTES`:
 
 - **Total Markdown Files:** 89 (`68` lessons + `11` domain `README.md` + `6` root navigation/glossary docs + `4` `qa/` documents).
-- **10-Layer Template Compliance:** `68 / 68` lessons verified (`0` missing sections `## 1.`–`## 10.`).
-- **Mermaid Diagrams:** `68 / 68` lessons verified (`0` missing diagrams; `0` raw HTML tags inside Mermaid nodes).
+- **10-Layer Template Compliance:** `68 / 68` lessons verified (`0` missing sections `## 1.`–`## 10.`, `0` lessons under 200 lines, `68 / 68` lessons have 3-question Section 9 assessments with explained answers, `68 / 68` have Section 8 failure drills and cleanup, and `0` lessons rely only on generic root IBM 12.1 URLs).
+- **Mermaid Diagrams:** `68 / 68` lessons verified in headless Microsoft Edge (`failCount: 0`; `0` raw HTML tags inside Mermaid nodes).
 - **Code Fence Balance:** `89 / 89` files verified (`0` unbalanced ```` ``` ```` blocks).
 - **Link Integrity:** Verified **`0` `file:///` links** and **`0` broken relative links** across all 89 Markdown files, plus **`0` broken lesson hrefs** across all 68 search cards in root `index.html`.
 - **Handwritten-Style HTML Viewer:** `html/index.html` generated with all `85` learner/index documents embedded for offline `file://` browsing and offline SVG Mermaid rendering (`html/mermaid.min.js`). Installed Windows handwritten fonts verified in `C:\Windows\Fonts`: `segoepr.ttf` (`Segoe Print`), `Inkfree.ttf` (`Ink Free`), `comic.ttf`, `segoesc.ttf` (with `Patrick Hand` progressive webfont fallback for non-Windows web browsers).
