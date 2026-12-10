@@ -276,28 +276,37 @@ echo "Target Timestamp: ${TS}"
 # 2. Prepare isolated clone directories
 mkdir -p /tmp/clone_data /tmp/clone_dbpath /tmp/clone_logs /tmp/clone_extlogs /tmp/clone_arch
 
-# 3. Generate redirect script
+# 3. Safe Failure Drill: Start a redirected restore without CONTINUE and abort cleanly
+db2 "RESTORE DATABASE LABDB FROM /tmp/lab_bkp TAKEN AT ${TS} ON '/tmp/clone_data' DBPATH ON '/tmp/clone_dbpath' INTO CLONEDB REDIRECT WITHOUT PROMPTING"
+db2 "RESTORE DATABASE LABDB ABORT"
+# Verify paused redirect clears cleanly before running the full generated script!
+
+# 4. Generate redirect script
 db2 "RESTORE DATABASE LABDB FROM /tmp/lab_bkp TAKEN AT ${TS} \
      ON '/tmp/clone_data' DBPATH ON '/tmp/clone_dbpath' \
      INTO CLONEDB LOGTARGET '/tmp/clone_extlogs' NEWLOGPATH '/tmp/clone_logs' \
      REDIRECT GENERATE SCRIPT /tmp/redir_clone.clp"
 
-# 4. Execute restore script
+# 5. Execute restore script
 db2 -tvf /tmp/redir_clone.clp
 
-# 5. Rollforward and isolate archive path
-db2 "ROLLFORWARD DATABASE CLONEDB TO END OF LOGS AND COMPLETE OVERFLOW LOG PATH ('/tmp/clone_extlogs')"
+# 6. Rollforward and isolate archive path
+db2 "ROLLFORWARD DATABASE CLONEDB TO END OF LOGS AND COMPLETE OVERFLOW LOG PATH ('/tmp/clone_extlogs') NORETRIEVE"
 db2 "UPDATE DB CFG FOR CLONEDB USING LOGARCHMETH1 DISK:/tmp/clone_arch"
 
-# 6. Validate and cleanup clone
+# 7. Validate and Cleanup / Reset clone
 db2 "CONNECT TO CLONEDB"
 db2 "LIST TABLESPACES"
 db2 "CONNECT RESET"
 db2 "DROP DATABASE CLONEDB"
 rm -rf /tmp/clone_* /tmp/redir_clone.clp
+unset IMG TS
+db2 "TERMINATE"
 ```
 
-**Expected Result:** `CLONEDB` restores cleanly to isolated directories, rolls forward, opens cleanly, and drops safely.
+**Expected Result:** Paused redirect aborts cleanly via `RESTORE ... ABORT`, `CLONEDB` restores cleanly to isolated directories via `redir_clone.clp`, rolls forward with `NORETRIEVE`, opens cleanly, and drops safely.
+
+**Explanation:** `REDIRECT GENERATE SCRIPT` maps source storage groups and log paths to new target directories without risking live data, `LOGTARGET` extracts embedded logs from the `INCLUDE LOGS` image, and resetting `LOGARCHMETH1` prevents a same-host clone from archiving into production log paths.
 
 ---
 
@@ -331,5 +340,5 @@ rm -rf /tmp/clone_* /tmp/redir_clone.clp
 - [I-04: Cross-Platform Migration (Endianness Rules)](../09-change-upgrades-migration-architecture/I-04-cross-platform-migration-endianness-reconciliation.md)
 
 ### Authoritative References:
-- [IBM Documentation: RESTORE DATABASE command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Performing a redirected restore operation](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: RESTORE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-restore-database)
+- [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)

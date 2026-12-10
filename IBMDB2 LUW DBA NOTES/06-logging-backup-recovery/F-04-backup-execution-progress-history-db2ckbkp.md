@@ -134,10 +134,9 @@ db2ckbkp "${IMG}"
 - `db2ckbkp "${IMG}"` outputs: `Image Verification Complete - successful.`
 - `-l` lists embedded `S*.LOG` filenames spanning the backup window.
 
-#### Step 5: Failure Cleanup Boundary
-If a backup fails mid-flight (e.g. `SQL2036N` disk full):
-1. Remove the incomplete partial `.001` file from `/db2bkp` (note: Db2 records failed backups in `LIST HISTORY` with `Status = F` or `X`—never restore a partial image!).
-2. Free space and re-run a fresh backup.
+#### Step 5: Rollback / Recovery Boundary
+- **Live Throttling Adjustment:** If a running throttled backup still degrades OLTP latency, lower its priority dynamically without killing the job (`db2 "SET UTIL_IMPACT PRIORITY FOR <utility_id> TO 5"`), or cancel the utility's agent (`FORCE APPLICATION (<utility_handle>)`) only if an emergency P1 outage demands immediate I/O relief.
+- **Failed or Unverified Images:** If a backup fails mid-flight (e.g. `SQL2036N` disk full) or fails `db2ckbkp` verification, immediately remove the incomplete `.001` file from `/db2bkp` (Db2 marks failed entries `F`/`X` in `LIST HISTORY`), never attempt to restore it, and fall back to the newest `db2ckbkp`-verified image before re-running a fresh backup.
 
 ---
 
@@ -260,9 +259,22 @@ db2ckbkp "${LATEST_IMG}"
 
 # 5. Confirm recovery history entry
 db2 "LIST HISTORY BACKUP ALL FOR LABDB" | tail -n 15
+
+# 6. Safe Failure Drill: Create a 1 KB truncated copy and verify db2ckbkp catches corruption
+head -c 1024 "${LATEST_IMG}" > /tmp/lab_bkp/corrupt_test.001
+db2ckbkp /tmp/lab_bkp/corrupt_test.001
+# Expect db2ckbkp to fail verification immediately on the truncated image!
+
+# 7. Cleanup / Reset
+rm -f /tmp/lab_bkp/corrupt_test.001
+unset LATEST_IMG
+db2 "UPDATE DBM CFG USING UTIL_IMPACT_LIMIT 100 IMMEDIATE"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** `db2ckbkp` prints `Image Verification Complete - successful.` and lists embedded logs.
+**Expected Result:** `db2ckbkp` prints `Image Verification Complete - successful.` and lists embedded logs on the valid image, while immediately rejecting `corrupt_test.001`.
+
+**Explanation:** `db2ckbkp -h -l` reads only the media header and embedded log list, whereas full `db2ckbkp` reads every page and CRC checksum to guarantee an image is not truncated or silently corrupted before relying on it for recovery.
 
 ---
 
@@ -296,5 +308,5 @@ db2 "LIST HISTORY BACKUP ALL FOR LABDB" | tail -n 15
 - [F-05: Full and Redirected Restore to Alternate Targets](F-05-full-redirected-restore-alternate-targets.md)
 
 ### Authoritative References:
-- [IBM Documentation: db2ckbkp — Check backup command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Adaptive utility throttling (UTIL_IMPACT_LIMIT)](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2ckbkp — Check backup command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2ckbkp-check-backup-command)
+- [IBM Documentation: BACKUP DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-backup-database-command)

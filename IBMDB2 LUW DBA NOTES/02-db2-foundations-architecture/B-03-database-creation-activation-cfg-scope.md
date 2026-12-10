@@ -282,7 +282,7 @@ db2 list active databases
 db2 "UPDATE DB CFG FOR LABDB USING LOCKTIMEOUT 45 IMMEDIATE"
 db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -i locktimeout
 
-# 5. Failure Drill: Update deferred parameter and observe mismatch
+# 5. Safe Failure Drill: Update deferred parameter and observe Current vs Delayed mismatch
 db2 "UPDATE DB CFG FOR LABDB USING LOGFILSIZ 8192"
 db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -i logfilsiz
 
@@ -290,9 +290,15 @@ db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -i logfilsiz
 db2 "DEACTIVATE DATABASE LABDB"
 db2 "ACTIVATE DATABASE LABDB"
 db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -i logfilsiz
+
+# 7. Cleanup / Reset: Restore baseline LOCKTIMEOUT/LOGFILSIZ (or drop LABDB only if disposable)
+db2 "UPDATE DB CFG FOR LABDB USING LOCKTIMEOUT -1 IMMEDIATE"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** `LOCKTIMEOUT` updates immediately; `LOGFILSIZ` requires reactivation to align `Current Value` with `Delayed Value`.
+**Expected Result:** `LOCKTIMEOUT` updates immediately; `LOGFILSIZ` shows differing `Current Value` and `Delayed Value` until database deactivation/reactivation aligns them.
+
+**Explanation:** Immediate parameters take effect in shared memory right away, whereas allocate-on-open parameters like `LOGFILSIZ` are persisted to `SQLDBCON` as `Delayed Value` and require `DEACTIVATE`/`ACTIVATE` before the engine applies them.
 
 ---
 
@@ -325,5 +331,6 @@ db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -i logfilsiz
 - [F-01: Circular and Archive Logging Architecture](../06-logging-backup-recovery/F-01-circular-archive-logging-chains-log-full.md)
 
 ### Authoritative References:
-- [IBM Documentation: CREATE DATABASE command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Database configuration parameter reference](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: CREATE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-create-database)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)
+- [IBM Documentation: db2set — Db2 profile registry command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2set-db2-profile-registry)

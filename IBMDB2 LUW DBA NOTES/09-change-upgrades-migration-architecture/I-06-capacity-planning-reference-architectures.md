@@ -132,6 +132,10 @@ ls -lh --time-style=long-iso /db2arch/db2inst1/LABDB/NODE0000/LOGSTREAM0000/C000
 #### Step 3: Expected Result
 - Exact total MB, largest table MB (establishing the `REORG` scratch reserve), and peak archive log MB/hour.
 
+#### Step 4: Escalation / Stop Boundary
+- Read-only capacity sizing audit; do not execute Classic `REORG` or approve failover readiness if headroom checks fail.
+- **Stop & Escalate:** If `/db2data` or `/db2temp` free space is less than `1.5x–2x` the largest single table size (`TAB_MB`), or if an HA/DR Standby has fewer CPU cores or less RAM than the Primary, block maintenance/cutover sign-off and escalate for storage expansion, range partitioning, or compute parity.
+
 ---
 
 ## 6. Worked Example
@@ -219,6 +223,15 @@ df -h /db2data /db2log /db2arch 2>/dev/null || df -h /
 
 **Expected Result:** Exact footprint, largest table MB, and filesystem headroom displayed cleanly.
 
+#### Safe Failure Drill:
+- Compare the largest `TAB_MB` returned by `ADMIN_GET_TAB_INFO` against the available space reported by `df -h`: if `available_MB < largest_TAB_MB`, running a Classic offline `REORG TABLE` would trigger `SQL0289N` / `SQL0968C` out-of-space failure mid-copy—proving why "20% free" is unsafe when one table exceeds 20% of the database.
+
+#### Cleanup / Reset:
+- Read-only capacity audit lab; `db2 "CONNECT RESET"` closes the connection cleanly with no database or filesystem changes.
+
+#### Explanation:
+- Quantifying `ADMIN_GET_TAB_INFO` object footprints, largest-table `REORG` reserve, tablespace utilization, and filesystem capacity prevents out-of-space maintenance crashes and under-sized failover hosts.
+
 ---
 
 ## 9. Check Understanding
@@ -250,5 +263,5 @@ df -h /db2data /db2log /db2arch 2>/dev/null || df -h /
 - [K-04: Enterprise Capstone Architecture and Ops](../11-senior-dba-capstone/K-04-enterprise-capstone-architecture-ops.md)
 
 ### Authoritative References:
-- [IBM Documentation: ADMIN_GET_TAB_INFO table function](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Capacity planning and hardware sizing for Db2](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: REORG TABLE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-reorg-table)
+- [IBM Documentation: High availability and disaster recovery (HADR)](https://www.ibm.com/docs/en/db2/12.1?topic=hadr-high-availability-disaster-recovery)

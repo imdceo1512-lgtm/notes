@@ -124,11 +124,12 @@ db2 "FORCE APPLICATION (<ros_app_handle>)"
 db2pd -db LABDB -hadr -repeat 5 4
 ```
 
-#### Step 5: Tuning Boundary (If Transport Gap Caused by Undersized Buffers on WAN)
+#### Step 5: Rollback / Escalation Boundary
 ```bash
-# Increase HADR receive/send buffer (e.g. 8192 pages = 32 MB; requires HADR/instance restart)
-db2set DB2_HADR_BUF_SIZE=8192
+# If DB2_HADR_BUF_SIZE increase causes memory pressure, revert to default and recycle HADR/instance:
+db2set DB2_HADR_BUF_SIZE=
 ```
+- **Escalation Boundary:** Never force applications on the **Primary** to clear Standby replay lag. If forcing ROS readers on Standby does not reduce `REPLAY_GAP_MB` and `STANDBY_SPOOL_PERCENT` climbs past `90%` (threatening `/db2log` exhaustion), throttle Primary bulk utilities (`LOAD`/`REORG`) and escalate to storage/network teams immediately.
 
 ---
 
@@ -229,6 +230,15 @@ db2pd -db LABDB -wlocks
 
 **Expected Result:** Query cleanly separates transport vs replay lag and checks for replay lock waits.
 
+#### Safe Failure Drill:
+- Run `db2pd -db LABDB -wlocks` alongside `MON_GET_HADR(-2)`: on a non-HADR database `MON_GET_HADR(-2)` returns zero rows, and on a Standby with `DB2_HADR_ROS=OFF` SQL queries fail—demonstrating why `db2pd -hadr` and `db2pd -wlocks` are your reliable fallback diagnostic commands.
+
+#### Cleanup / Reset:
+- Read-only diagnostic lab; no registry variables, spool limits, or application sessions were modified. Run `db2 "TERMINATE"` if needed.
+
+#### Explanation:
+- Comparing `PRIMARY_LOG_POS - STANDBY_LOG_POS` (Transport Gap) against `STANDBY_LOG_POS - STANDBY_REPLAY_LOG_POS` (Replay Gap) immediately tells you whether to troubleshoot WAN/TCP transport or Standby disk I/O and `db2redow` ROS lock blockers.
+
 ---
 
 ## 9. Check Understanding
@@ -260,5 +270,5 @@ db2pd -db LABDB -wlocks
 - [H-05: Locks, Deadlocks, Isolation, and Concurrency](../08-performance-concurrency-maintenance/H-05-locks-deadlocks-isolation-concurrency.md)
 
 ### Authoritative References:
-- [IBM Documentation: HADR log spooling and replay delay diagnosis](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Reads on standby (DB2_HADR_ROS) restrictions](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: High availability and disaster recovery (HADR)](https://www.ibm.com/docs/en/db2/12.1?topic=hadr-high-availability-disaster-recovery)
+- [IBM Documentation: MON_GET_HADR table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-hadr-table-function-returns-high-availability-disaster-recovery-monitoring-information)

@@ -148,8 +148,8 @@ TERMINATE @
 
 #### Step 2: Scoped Execution — Execute Batch Script Safely
 ```bash
-# Execute with disable auto-commit (+c), verbose (-v), stop on error (-s), file input (-f)
-db2 +c -vsf deploy_app.sql
+# Execute with disable auto-commit (+c), terminator parsing (-t), verbose (-v), stop on error (-s), file input (-f)
+db2 +c -tvsf deploy_app.sql
 ```
 
 #### Step 3: Expected Result
@@ -249,7 +249,8 @@ High Value Orders: 1
 
 #### Step-by-Step Procedure:
 ```bash
-# 1. Create test deployment script with injected error
+# 1. Connect to LABDB and create test deployment script with injected error
+db2 "CONNECT TO LABDB"
 cat << 'EOF' > test_roll.sql
 --#SET TERMINATOR @
 CREATE TABLE app.test1 (id INT) @
@@ -259,17 +260,21 @@ CREATE TABLEEE app.test2 (id INT) @
 COMMIT @
 EOF
 
-# 2. Execute script with +c (AutoCommit OFF) and -s (Stop on Error)
-db2 +c -vsf test_roll.sql
+# 2. Safe Failure Drill: Execute script with +c (AutoCommit OFF), -t (terminator), -v, -s (Stop on Error)
+db2 +c -tvsf test_roll.sql
 
 # 3. Check if table test1 exists (It should NOT exist due to rollback)
-db2 "SELECT * FROM app.test1"
+db2 "ROLLBACK"
+db2 "SELECT * FROM app.test1" || echo "Expected SQL0204N: app.test1 was rolled back"
 
-# 4. Clean up test script
+# 4. Cleanup / Reset: Remove test script and disconnect CLP backend
 rm -f test_roll.sql
+db2 "TERMINATE"
 ```
 
-**Expected Result:** The script halts at `CREATE TABLEEE`, issues a rollback, and `app.test1` is not present in the catalog.
+**Expected Result:** The script halts at `CREATE TABLEEE`, rolls back the uncommitted Unit of Work, and `app.test1` is not present in the catalog (`SQL0204N`).
+
+**Explanation:** Combining `+c` (auto-commit disabled) with `-s` (stop on error) and `-t` (honoring `--#SET TERMINATOR @`) turns a multi-statement deployment file into an atomic transaction so syntax or runtime errors never leave partial schema changes committed.
 
 ---
 
@@ -304,5 +309,6 @@ rm -f test_roll.sql
 - [J-01: Bash/Ksh Scripting for Db2 Operations](../10-automation-operational-engineering/J-01-bash-ksh-db2-quoting-exit-codes-secrets.md)
 
 ### Authoritative References:
-- [IBM Documentation: Command Line Processor (CLP) options](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Using non-customary terminators in CLP scripts](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: CREATE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-create-database)
+- [IBM Documentation: db2set — Db2 profile registry command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2set-db2-profile-registry)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)

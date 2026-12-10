@@ -158,6 +158,7 @@ If you need to relocate active logs (`NEWLOGPATH`):
 db2 "UPDATE DB CFG FOR LABDB USING NEWLOGPATH /db2log_new"
 # Takes effect on next DEACTIVATE/ACTIVATE (moves logs cleanly at startup)
 ```
+*(If a lab/dev database must revert to circular logging, run `UPDATE DB CFG FOR LABDB USING LOGARCHMETH1 OFF` followed by `DEACTIVATE`/`ACTIVATE`; never do this on recoverable production databases, and never manually `rm` active `S*.LOG` files from `/db2log`.)*
 
 ---
 
@@ -249,22 +250,36 @@ db2 "UPDATE DB CFG FOR LABDB USING LOGARCHMETH1 DISK:/tmp/lab_arch FAILARCHPATH 
 db2 "FORCE APPLICATIONS ALL"
 db2 "DEACTIVATE DATABASE LABDB"
 
-# 3. Take mandatory baseline offline backup to clear SQL1116N
+# 3. Safe Failure Drill: Attempt ACTIVATE before taking baseline offline backup (SQL1116N)
+db2 "ACTIVATE DATABASE LABDB"
+# Expect SQL1116N (BACKUP PENDING) because LOGARCHMETH1 changed from OFF to DISK!
+
+# 4. Take mandatory baseline offline backup to clear SQL1116N
 db2 "BACKUP DATABASE LABDB TO /tmp/lab_bkp COMPRESS"
 db2 "ACTIVATE DATABASE LABDB"
 
-# 4. Inspect active log stream and archive chain
+# 5. Inspect active log stream and archive chain
 db2pd -db LABDB -logs
 db2 "SELECT TOTAL_LOG_USED, TOTAL_LOG_AVAILABLE, APPLID_HOLDING_OLDEST_XACT FROM TABLE(MON_GET_TRANSACTION_LOG(-2))"
 
-# 5. Trigger manual log switch to observe archive file creation
+# 6. Trigger manual log switch to observe archive file creation
 db2 "CONNECT TO LABDB"
 db2 "ARCHIVE LOG FOR DATABASE LABDB"
 db2 "CONNECT RESET"
 ls -laR /tmp/lab_arch/
+
+# 7. Cleanup / Reset
+# Keep /tmp/lab_bkp and archive mode active if continuing directly to Labs F-03..F-09;
+# otherwise point LOGARCHMETH1 to permanent storage (or OFF in disposable lab), reactivate, then remove /tmp/lab_*:
+# db2 "UPDATE DB CFG FOR LABDB USING LOGARCHMETH1 OFF FAILARCHPATH OFF"
+# db2 "DEACTIVATE DATABASE LABDB" && db2 "ACTIVATE DATABASE LABDB"
+# rm -rf /tmp/lab_arch /tmp/lab_failarch /tmp/lab_bkp
+db2 "TERMINATE"
 ```
 
-**Expected Result:** `ARCHIVE LOG` forces immediate closure and archiving of `S0000000.LOG` into `/tmp/lab_arch/.../C0000000/`.
+**Expected Result:** `ACTIVATE` before backup hits `SQL1116N`, offline backup clears `BACKUP PENDING`, and `ARCHIVE LOG` forces immediate closure and archiving of `S0000000.LOG` into `/tmp/lab_arch/.../C0000000/`.
+
+**Explanation:** Transitioning from circular (`OFF`) to archive logging requires a baseline offline full backup before the database can open (`SQL1116N`), ensuring future archived logs in chain `C0000000` have a recoverable starting image.
 
 ---
 
@@ -297,5 +312,5 @@ ls -laR /tmp/lab_arch/
 - [F-07: Rollforward, End-of-Logs, PIT, and Missing Logs](F-07-rollforward-end-of-logs-pit-missing-logs.md)
 
 ### Authoritative References:
-- [IBM Documentation: Circular logging vs. archive logging](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Transaction log configuration parameters](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: logarchmeth1 — Primary log archive method configuration parameter](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-logarchmeth1-primary-log-archive-method-configuration-parameter)
+- [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)

@@ -103,7 +103,15 @@ flowchart TD
 *Identity:* Client OS user / `db2inst1` & `root` on server  
 *Required Authority:* Client read access; server `SYSADM` / `SYSMON` + OS read on logs
 
-#### Step 1: Layer 6 & Layer 1 Verification (Client & Network)
+#### Step 1: Precheck — Capture Exact Client Symptom, UTC Timestamp, and Scope
+```bash
+# Anchor diagnostic timeline in UTC and record exact SQLCODE/SQLSTATE, host, port, and authID
+date -u
+db2 "GET DBM CFG" | grep -iE "SVCENAME|SSL_SVCENAME|AUTHENTICATION"
+```
+*(Before modifying firewall, TLS, or authorization rules, confirm the exact failing `SQLCODE`, reason code, target alias/host/port, and `AUTHID`.)*
+
+#### Step 2: Layer 6 & Layer 1 Verification (Client & Network)
 ```bash
 # On Client: verify DSN/alias target and DNS + TCP reachability
 db2cli validate -dsn LABALIAS
@@ -111,13 +119,13 @@ getent hosts db2node01.example.com
 nc -zv 192.0.2.10 50000
 ```
 
-#### Step 2: Layer 2 Verification (TLS Handshake, if port 50443)
+#### Step 3: Layer 2 Verification (TLS Handshake, if port 50443)
 ```bash
 # Probe TLS certificate chain and supported TLS version
 openssl s_client -connect 192.0.2.10:50443 -showcerts </dev/null
 ```
 
-#### Step 3: Layer 3 Verification (Server Authentication Logs)
+#### Step 4: Layer 3 Verification (Server Authentication Logs)
 ```bash
 # On Server: filter recent authentication errors in db2diag.log
 db2diag -H 1h -g "sqlcode:=-30082"
@@ -126,20 +134,24 @@ db2diag -H 1h -g "sqlcode:=-30082"
 tail -n 30 /var/log/secure
 ```
 
-#### Step 4: Layer 4 & Layer 5 Verification (Authorities & RCAC)
+#### Step 5: Layer 4 & Layer 5 Verification (Authorities & RCAC)
 ```bash
 # On Server: verify effective rights and active RCAC controls for user APPUSER
 db2 "SELECT * FROM TABLE(SYSPROC.AUTH_LIST_AUTHORITIES_FOR_AUTHID('APPUSER', 'U')) WHERE D_USER='Y' OR D_GROUP='Y' OR ROLE_USER='Y'"
 db2 "SELECT TABNAME, CONTROLNAME, CONTROLTYPE, ENABLED FROM SYSCAT.CONTROLS WHERE TABSCHEMA='APP'"
 ```
 
-#### Step 5: End-to-End Postcheck
+#### Step 6: End-to-End Postcheck
 ```bash
 # Minimal reproducible client test
 db2 "CONNECT TO LABALIAS USER appuser"
 db2 "SELECT CURRENT SERVER, SESSION_USER FROM SYSIBM.SYSDUMMY1"
 db2 "CONNECT RESET"
 ```
+
+#### Step 7: Escalation / Stop Boundary
+- Stop probing lower layers once a layer fails (`nc -zv` timeout -> escalate to Network/Firewall team; TLS chain/CA failure -> escalate to PKI/Security team; PAM/AD failure -> escalate to OS/Identity team).
+- Only use `db2trc` as a last resort for a short, bounded reproduction window (`db2trc on` -> single reproduce -> `db2trc off`) and remove temporary trace files immediately afterward.
 
 ---
 
@@ -230,22 +242,29 @@ issuer=CN=Corp-Internal-CA-2026   <-- Server cert renewed under new 2026 CA!
 
 #### Step-by-Step Procedure:
 ```bash
-# 1. Layer 1 Check: Probe closed port to observe TCP refuse/timeout behavior
+# 1. Layer 1 Safe Failure Drill: Probe closed port to observe TCP refuse/timeout behavior
 nc -zv 127.0.0.1 59999
 
-# 2. Layer 2 Check: Verify TLS port state (if configured)
+# 2. Layer 2 Check: Verify TLS/TCP listener port state
 ss -tulpn | grep -E "50000|50443"
 
 # 3. Layer 3 Check: Inspect db2diag.log for any auth errors in last 24h
 db2diag -H 24h -g "sqlcode:=-30082"
 
-# 4. Layer 4 Check: Create user role without SELECT and inspect SQL0551N vs AUTH_LIST
+# 4. Layer 4 & Layer 6 Safe Failure Drill: Query effective authorities and trigger SQL1013N on unknown alias
 db2 "CONNECT TO LABDB"
 db2 "SELECT AUTHORITY, D_USER, ROLE_USER FROM TABLE(SYSPROC.AUTH_LIST_AUTHORITIES_FOR_AUTHID('DB2INST1', 'U'))"
+db2 "CONNECT TO NONEXIST_ALIAS"
+# Expect SQL1013N (Layer 6 client catalog error)!
+
+# 5. Cleanup / Reset (Read-only lab)
 db2 "CONNECT RESET"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Each probe cleanly isolates a specific layer without modifying production configurations.
+**Expected Result:** Each probe cleanly isolates a specific layer (`nc` connection refused at Layer 1, `SQL1013N` at Layer 6, effective authorities at Layer 4) without modifying production configurations.
+
+**Explanation:** Walking the 6-layer model from transport (`nc`/`ss`) to TLS (`openssl`), authentication (`db2diag`), authorization (`AUTH_LIST_AUTHORITIES_FOR_AUTHID`), and client catalog (`SQL1013N`) prevents wasted password resets when the actual failure occurs at an earlier or later layer.
 
 ---
 
@@ -279,5 +298,7 @@ db2 "CONNECT RESET"
 - [D-04: TLS, Certificates, Keystores, and Encryption](D-04-tls-certificates-keystores-native-backup-encryption.md)
 
 ### Authoritative References:
-- [IBM Documentation: Troubleshooting client/server connectivity](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2trc — Trace command](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2diag — db2diag logs analysis tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2diag-logs-analysis-tool)
+- [IBM Documentation: Configuring TLS support in Db2 servers](https://www.ibm.com/docs/en/db2/12.1?topic=server-configuring-tls-support-db2)
+- [IBM Documentation: authentication — Authentication type configuration parameter](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-authentication-type-configuration-parameter)
+- [IBM Documentation: Authorization, privileges, and object ownership](https://www.ibm.com/docs/en/db2/12.1?topic=ownership-authorization-privileges-object)

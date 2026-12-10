@@ -132,8 +132,12 @@ cat ~/sqllib/db2nodes.cfg
 #### Step 2: Scoped Execution — Parallel Execution Across All Partitions
 ```bash
 # Execute command concurrently across all defined DPF partitions using db2_all
-db2_all "db2 gsk8capicmd_64 -version || db2 get db cfg for LABDB | grep -i LOGARCHMETH1"
+db2_all "db2 get db cfg for LABDB | grep -i LOGARCHMETH1"
 ```
+
+#### Step 3: Postcheck Verification & Escalation Boundary
+- Confirm every partition listed in `db2nodes.cfg` returns consistent configuration output and `rc=0`.
+- **Escalation / Stop Boundary:** This inspection is read-only. If a partition is unreachable or returns communication errors (`SQL1229N`), halt multi-partition DDL/maintenance and check `db2diag.log`, FCM buffers, and passwordless SSH across hosts before proceeding.
 
 ---
 
@@ -142,9 +146,10 @@ db2_all "db2 gsk8capicmd_64 -version || db2 get db cfg for LABDB | grep -i LOGAR
 *Identity:* `db2inst1` or `root`  
 *Required Authority:* `SYSADM` or OS root
 
-#### Step 1: Query Cluster Member and CF Status
+#### Step 1: Precheck & Query Cluster Member and CF Status
 ```bash
-# Query pureScale cluster state
+# Confirm pureScale cluster tooling is present and query cluster state
+which db2instance
 db2instance -list
 ```
 
@@ -157,6 +162,13 @@ ID        TYPE       STATE       HOME_HOST   CURRENT_HOST   ALERT
 128       CF         PRIMARY     cfhost01    cfhost01       NO
 129       CF         PEER        cfhost02    cfhost02       NO
 ```
+
+#### Step 3: Postcheck & Escalation Boundary
+```bash
+# Inspect any active cluster alerts
+db2cluster -cm -list -alert
+```
+- **Escalation / Stop Boundary:** Read-only cluster audit. If `ALERT=YES` or a CF/member is `STOPPED`/`RESTARTING`, stop rolling maintenance and escalate via `db2cluster -cm -list -alert`, RDMA link diagnostics (`ibstat`), and `db2diag.log` rather than manually killing `db2sysc`.
 
 ---
 
@@ -251,9 +263,17 @@ fi
 
 # 3. Check for pureScale binaries/cluster manager
 which db2instance 2>/dev/null && db2instance -list || echo "pureScale not enabled"
+
+# 4. Safe Failure Drill: Probe cluster/DPF commands gracefully on a single-member host
+[ -f ~/sqllib/db2nodes.cfg ] && cat ~/sqllib/db2nodes.cfg || echo "Expected: single-member standalone host (no multi-node db2nodes.cfg)"
+
+# 5. Cleanup / Reset: Read-only topology lab; disconnect any open CLP backend
+db2 terminate 2>/dev/null || true
 ```
 
-**Expected Result:** Script cleanly identifies instance architecture and displays node layout or standalone status.
+**Expected Result:** Script cleanly identifies whether the instance is Standalone, DPF, or pureScale without altering any cluster or database state.
+
+**Explanation:** Verifying `db2nodes.cfg` and `db2instance -list` before running maintenance prevents applying single-member assumptions to DPF partitions or pureScale shared-disk members.
 
 ---
 
@@ -286,5 +306,6 @@ which db2instance 2>/dev/null && db2instance -list || echo "pureScale not enable
 - [I-04: Cross-Platform Migration and Logical Data Movement](../09-change-upgrades-migration-architecture/I-04-cross-platform-migration-endianness-reconciliation.md)
 
 ### Authoritative References:
-- [IBM Documentation: Database Partitioning Feature (DPF) overview](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Db2 pureScale Feature architecture](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Setting up a partitioned database environment (DPF)](https://www.ibm.com/docs/en/db2/12.1?topic=environments-setting-up-partitioned-database)
+- [IBM Documentation: Introduction to the Db2 pureScale Feature](https://www.ibm.com/docs/en/db2/12.1?topic=environment-introduction-db2-purescale)
+- [IBM Documentation: Installation prerequisites for the Db2 pureScale Feature (Intel Linux)](https://www.ibm.com/docs/en/db2/12.1?topic=requirements-installation-prerequisites-db2-purescale-feature-intel-linux)

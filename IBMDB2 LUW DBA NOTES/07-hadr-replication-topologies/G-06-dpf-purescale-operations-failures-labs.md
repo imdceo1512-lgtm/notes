@@ -146,6 +146,10 @@ db2start member 1
 db2instance -list
 ```
 
+#### Rollback / Escalation Boundary (DPF & pureScale)
+- **DPF:** Never edit `~/sqllib/db2nodes.cfg` manually while partitions are active. If a multi-partition backup or `REDISTRIBUTE` fails, inspect `rah "db2diag -H 15m -level Severe,Error"`, restart failed partitions (`db2start dbpartitionnum <n>`), or use `REDISTRIBUTE ... ABORT` / `CONTINUE` and escalate before modifying partition groups.
+- **pureScale:** Never stop a member (`db2stop member <id>`) unless `db2instance -list` confirms other members are `STARTED` and CF duplexing is `PRIMARY`/`PEER`. If `db2start member <id>` fails or `ALERT = YES` persists after maintenance, keep the host in maintenance mode and escalate with `-list -alert` logs rather than clearing alerts blindly.
+
 ---
 
 ## 6. Worked Example
@@ -257,6 +261,15 @@ db2 "CONNECT RESET"
 
 **Expected Result:** Queries execute cleanly and establish the exact per-member inspection pattern used in DPF and pureScale.
 
+#### Safe Failure Drill:
+- On a multi-partition DPF table (or by substituting a low-cardinality column such as `status` in the `DBPARTITIONNUM()` check), observe how low-cardinality hash keys concentrate rows onto a single partition—explaining why `SQL0289N` can exhaust one partition while peers sit mostly empty, and why omitting `ON ALL DBPARTITIONNUMS` in DPF backups leaves non-coordinator partitions unbacked.
+
+#### Cleanup / Reset:
+- Read-only inspection lab; `db2 "CONNECT RESET"` closes the connection cleanly with no schema, partition, or cluster state changes.
+
+#### Explanation:
+- `MON_GET_TABLESPACE('', -2)` aggregates per-member/per-partition metrics uniformly across standalone, DPF, and pureScale, while operational commands (`db2_all`/`rah` vs `db2instance`/`db2cluster`) stay strictly isolated per topology.
+
 ---
 
 ## 9. Check Understanding
@@ -288,5 +301,5 @@ db2 "CONNECT RESET"
 - [I-02: Fix Packs, Software Maintenance, and Topology Sequencing](../09-change-upgrades-migration-architecture/I-02-fix-packs-install-copies-topology-sequencing.md)
 
 ### Authoritative References:
-- [IBM Documentation: Partitioned database environments (DPF)](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Db2 pureScale Feature administration](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Setting up a partitioned database environment (DPF)](https://www.ibm.com/docs/en/db2/12.1?topic=environments-setting-up-partitioned-database)
+- [IBM Documentation: Introduction to Db2 pureScale](https://www.ibm.com/docs/en/db2/12.1?topic=environment-introduction-db2-purescale)

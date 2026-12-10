@@ -142,6 +142,7 @@ sysctl -w vm.zone_reclaim_mode=0
 # Persist to /etc/sysctl.d/99-db2.conf
 echo "vm.zone_reclaim_mode=0" >> /etc/sysctl.d/99-db2.conf
 ```
+If `systemd-detect-virt` indicates a VM and hypervisor CPU overcommit (`%st > 0`) or missing HADR anti-affinity is detected, stop Db2 provisioning and escalate to the virtualization/infrastructure team before running `db2icrt`.
 
 ---
 
@@ -231,16 +232,18 @@ numactl --hardware
 # 4. Check kernel zone reclaim mode
 cat /proc/sys/vm/zone_reclaim_mode
 
-# 5. Failure drill: Temporarily simulate incorrect zone_reclaim_mode
+# 5. Safe Failure Drill: Temporarily simulate incorrect zone_reclaim_mode
 sudo sysctl -w vm.zone_reclaim_mode=1
 sysctl vm.zone_reclaim_mode
 
-# 6. Cleanup & Restoration: Restore optimal production value
+# 6. Cleanup / Reset: Restore optimal production value
 sudo sysctl -w vm.zone_reclaim_mode=0
 sysctl vm.zone_reclaim_mode
 ```
 
-**Expected Result:** `systemd-detect-virt` identifies the hypervisor or physical layer; `vm.zone_reclaim_mode` ends in state `0`.
+**Expected Result:** `systemd-detect-virt` identifies the hypervisor or physical layer; `vm.zone_reclaim_mode` temporarily flips to `1` during the drill and returns to `0` after cleanup.
+
+**Explanation:** Setting `vm.zone_reclaim_mode=1` forces the Linux kernel to reclaim pages aggressively within a local NUMA node instead of allocating from adjacent nodes, which stalls Db2 bufferpool and heap allocations. Restoring `0` lets Db2 manage cross-node memory cleanly without premature page eviction.
 
 ---
 
@@ -273,5 +276,6 @@ sysctl vm.zone_reclaim_mode
 - [G-01: HA vs DR vs Backup Failure Domains](../07-hadr-replication-topologies/G-01-ha-dr-backup-failure-domains-sla.md)
 
 ### Authoritative References:
-- [IBM Documentation: Hardware and operating system requirements for Db2 12.1](https://www.ibm.com/docs/en/db2/12.1)
-- [Red Hat Enterprise Linux 9: Optimizing CPU and Memory for Database Workloads](https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/9)
+- [IBM Documentation: Installation prerequisites for Db2 database servers (Linux and UNIX)](https://www.ibm.com/docs/en/db2/12.1?topic=installation-prerequisites-database-server-linux-unix)
+- [IBM Documentation: Installation prerequisites for Db2 database servers (Windows)](https://www.ibm.com/docs/en/db2/12.1?topic=installation-prerequisites-database-server-windows)
+- [Red Hat Enterprise Linux: Documentation Portal](https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/)

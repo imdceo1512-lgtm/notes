@@ -155,12 +155,12 @@ db2 "SELECT ROLENAME, GRANTEE, GRANTEETYPE FROM SYSCAT.ROLEAUTH WHERE ROLENAME L
 db2 "SELECT GRANTEE, TABSCHEMA, TABNAME, SELECTAUTH, INSERTAUTH FROM SYSCAT.TABAUTH WHERE TABSCHEMA = 'APP'"
 ```
 
-#### Step 5: Rollback / Revocation Boundary
+#### Step 5: Rollback / Escalation Boundary
 If a role grant was issued to the wrong principal:
 ```bash
 db2 "REVOKE ROLE app_ro FROM USER svc_report"
 ```
-*(If `WITH GRANT OPTION` was used on object privileges, revoking cascades down dependent grants where applicable.)*
+*(If `WITH GRANT OPTION` was used on object privileges, revoking cascades down dependent grants where applicable. Escalate to `SECADM` if `SYSADM` needs temporary `SECADM`/`DATAACCESS` authority granted for emergency break-glass remediation.)*
 
 ---
 
@@ -255,14 +255,23 @@ db2 "GRANT ROLE lab_ro TO USER db2fenc1"
 db2 "SELECT ROLENAME, GRANTEE, GRANTEETYPE FROM SYSCAT.ROLEAUTH WHERE ROLENAME LIKE 'LAB_%'"
 db2 "SELECT * FROM TABLE(SYSPROC.AUTH_LIST_AUTHORITIES_FOR_AUTHID('DB2FENC1', 'U')) WHERE ROLE_USER = 'Y'"
 
-# 5. Cleanup
+# 5. Safe Failure Drill: Revoke SELECT from lab_ro and verify privilege removal
+db2 "REVOKE SELECT ON TABLE app.sec_test FROM ROLE lab_ro"
+db2 "SELECT GRANTEE, GRANTEETYPE, SELECTAUTH FROM SYSCAT.TABAUTH WHERE TABSCHEMA='APP' AND TABNAME='SEC_TEST'"
+# Expect 0 rows for LAB_RO; any user relying solely on LAB_RO will now receive SQL0551N on SELECT!
+
+# 6. Cleanup / Reset
 db2 "REVOKE ROLE lab_ro FROM USER db2fenc1"
 db2 "DROP ROLE lab_rw"
 db2 "DROP ROLE lab_ro"
 db2 "DROP TABLE app.sec_test"
+db2 "CONNECT RESET"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Roles inherit cleanly, `SYSCAT.ROLEAUTH` displays membership, and cleanup leaves zero test objects.
+**Expected Result:** Roles inherit cleanly, `SYSCAT.ROLEAUTH` displays membership, revoking `SELECT` removes the grant immediately, and cleanup leaves zero test objects.
+
+**Explanation:** Db2 evaluates role inheritance (`lab_ro` -> `lab_rw`) and revocations dynamically in the catalog tables (`SYSCAT.ROLEAUTH`, `SYSCAT.TABAUTH`), allowing `SECADM` and `ACCESSCTRL` to enforce least-privilege access without OS group tickets.
 
 ---
 
@@ -295,5 +304,4 @@ db2 "DROP TABLE app.sec_test"
 - [D-06: Layer-by-Layer Security and Connectivity Diagnosis](D-06-layered-security-connectivity-diagnosis.md)
 
 ### Authoritative References:
-- [IBM Documentation: Authorities overview and separation of duties](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: AUTH_LIST_AUTHORITIES_FOR_AUTHID table function](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Authorization, privileges, and object ownership](https://www.ibm.com/docs/en/db2/12.1?topic=ownership-authorization-privileges-object)

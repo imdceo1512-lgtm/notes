@@ -152,13 +152,14 @@ db2 "SELECT COUNT(*) AS PENDING_TABS FROM SYSCAT.TABLES WHERE STATUS != 'N'"
 db2 "CONNECT RESET"
 ```
 
-#### Step 5: Fallback Boundary (Restoring Pre-Upgrade Version if Acceptance Fails)
+#### Step 5: Fallback / Escalation Boundary (Restoring Pre-Upgrade Version if Acceptance Fails)
 ```bash
 # ONLY way to revert after UPGRADE DATABASE:
 # 1. Drop 12.1 DB & instance (`db2 drop db LABDB`, `db2stop`, `12.1/instance/db2idrop db2inst1`)
 # 2. Re-create 11.5 instance (`11.5/instance/db2icrt -u db2fenc1 db2inst1`) + import profile (`db2cfimp`)
 # 3. Restore verified 11.5 offline backup (`RESTORE DATABASE LABDB FROM /db2bkp TAKEN AT <pre_upg_ts>`)
 ```
+- **Escalation Boundary:** If `UPGRADE DATABASE` fails mid-flight (e.g., `SQL1704N` due to log space), inspect `db2diag.log`, resolve the resource limit (such as increasing `LOGPRIMARY`/`LOGSECOND`), and retry—never delete active log files or attempt to start an upgraded database under old binaries; escalate to Change Lead before triggering full pre-upgrade backup fallback.
 
 ---
 
@@ -255,6 +256,15 @@ rm -f /tmp/lab_cfexp.txt
 
 **Expected Result:** Zero indoubt transactions, zero pending tables, healthy `SYSCATSPACE` autoresize, and documented configuration backup.
 
+#### Safe Failure Drill:
+- Review the hygiene checks in Step 2 as hard `NO-GO` gates: if `LIST INDOUBT TRANSACTIONS` returns any unresolved transaction, `SYSCAT.TABLES WHERE STATUS != 'N'` returns any pending table, or `SYSCATSPACE` lacks autoresize/headroom, `db2ckupgrade` will reject upgrade readiness (`DBT55xx` errors) until cleared.
+
+#### Cleanup / Reset:
+- Temporary export file `/tmp/lab_cfexp.txt` is deleted (`rm -f /tmp/lab_cfexp.txt`), and `db2 "CONNECT RESET"` closes the connection; no instance or database changes were performed.
+
+#### Explanation:
+- Running `db2cfexp` and verifying indoubt transactions, pending table states, `SYSCATSPACE` capacity, and active log sizing ahead of the window prevents mid-upgrade failures past the one-way `UPGRADE DATABASE` point of no return.
+
 ---
 
 ## 9. Check Understanding
@@ -287,5 +297,5 @@ rm -f /tmp/lab_cfexp.txt
 - [K-03: Availability/Change Practicum: HADR, Upgrade, and Rollback](../11-senior-dba-capstone/K-03-availability-change-practicum-hadr-upgrade.md)
 
 ### Authoritative References:
-- [IBM Documentation: Upgrading to Db2 12.1](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2ckupgrade and UPGRADE DATABASE command](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2ckupgrade — Check database upgrade command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2ckupgrade-check-database-upgrade-command)
+- [IBM Documentation: UPGRADE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-upgrade-database-command)

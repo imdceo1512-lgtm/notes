@@ -230,9 +230,19 @@ db2 "LIST HISTORY ARCHIVE LOG ALL FOR LABDB" | tail -n 30
 
 # 4. Verify database encryption/compression attributes in DB CFG
 db2 "GET DB CFG FOR LABDB" | grep -iE "ENCROPTS|ENCRLIB|LOGARCHCOMPR1"
+
+# 5. Safe Failure Drill: Run PRUNE HISTORY without WITH FORCE OPTION on a future/recent timestamp (without deleting)
+db2 "PRUNE HISTORY 20990101000000"
+# Observe Db2's safety behavior: without WITH FORCE OPTION, Db2 protects the active recovery chain and never deletes required logs/backups!
+
+# 6. Cleanup / Reset (Restore original DB CFG retention values recorded in Step 1 if running on a shared lab DB)
+# Example: db2 "UPDATE DB CFG FOR LABDB USING NUM_DB_BACKUPS <orig> REC_HIS_RETENTN <orig> AUTO_DEL_REC_OBJ <orig> IMMEDIATE"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Retention policy parameters report `3`, `14`, and `ON`, and `LIST HISTORY` displays valid backup and archive log chains.
+**Expected Result:** Retention policy parameters report `3`, `14`, and `ON`, `LIST HISTORY` displays valid backup and archive log chains, and `PRUNE HISTORY` without `FORCE` protects the latest recovery chain.
+
+**Explanation:** `AUTO_DEL_REC_OBJ ON` instructs Db2 to delete expired physical `.001` backup files and obsolete logs only *after* a newer full backup satisfies both `NUM_DB_BACKUPS` and `REC_HIS_RETENTN`, which is why backup mounts require `N+1` full-image capacity.
 
 ---
 
@@ -265,5 +275,5 @@ db2 "GET DB CFG FOR LABDB" | grep -iE "ENCROPTS|ENCRLIB|LOGARCHCOMPR1"
 - [F-09: Recovery Failure Drills, Decision Trees, and Measured RTO](F-09-recovery-failure-drills-decision-trees-rto.md)
 
 ### Authoritative References:
-- [IBM Documentation: Automated recovery object deletion (AUTO_DEL_REC_OBJ)](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: PRUNE HISTORY / LOGFILE command](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)
+- [IBM Documentation: BACKUP DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-backup-database-command)

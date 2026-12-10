@@ -93,7 +93,14 @@ flowchart TD
 *Identity:* `db2inst1` + `SECADM` + OS `root`  
 *Required Authority:* Read-only audit privileges across OS, `SYSADM`/`SYSMON`, and `SECADM`
 
-#### Step 1: Host & Kernel Readiness Check (Domain A)
+#### Step 1: Precheck Audit Scope, Authorities, and Active Instance
+```bash
+id
+pgrep -o db2sysc >/dev/null && echo "db2sysc active" || echo "ERROR: db2sysc not running"
+db2 "CONNECT TO LABDB" && db2 "CONNECT RESET"
+```
+
+#### Step 2: Host & Kernel Readiness Check (Domain A)
 ```bash
 # 1. Virtualization & NUMA & THP & Swappiness & Chrony
 systemd-detect-virt
@@ -104,7 +111,7 @@ chronyc tracking | grep -E "System time|Leap status"
 mount | grep -E "db2data|db2log|db2arch"          # Verify noatime,nodiratime
 ```
 
-#### Step 2: Engine, Diagnostic & Logging Readiness Check (Domains B, E, F)
+#### Step 3: Engine, Diagnostic & Logging Readiness Check (Domains B, E, F)
 ```bash
 # 2. Version, License, Diag rotation, Archive logging & Retention
 db2level
@@ -114,7 +121,7 @@ db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -iE "LOGARCHMETH|FAILARCHPATH|TRAC
 db2 "LIST HISTORY BACKUP ALL FOR LABDB" | tail -n 10
 ```
 
-#### Step 3: Security, HADR & Performance Governance Check (Domains D, G, H)
+#### Step 4: Security, HADR & Performance Governance Check (Domains D, G, H)
 ```bash
 # 3. Separation of duties, Encryption, RCAC, Audit, HADR & WLM
 db2 "CONNECT TO LABDB"
@@ -128,8 +135,16 @@ db2 "SELECT COUNT(*) AS INVALID_PKGS FROM SYSCAT.PACKAGES WHERE VALID != 'Y'"
 db2 "CONNECT RESET"
 ```
 
-#### Step 4: Expected Result
+#### Step 5: Expected Result
 - Every single pillar returns verifiable compliance evidence (`THP=[never]`, `DIAGSIZE>0`, `LOGARCHMETH1` active, `AUTO_DEL_REC_OBJ=ON`, `CUR_COMMIT=ON`, `LOCKTIMEOUT=30`, `AES-256` encrypted, `SYSADM` separated from `DATAACCESS`, `HADR=PEER`, `0` invalid packages).
+
+#### Step 6: Rollback / Escalation Boundary
+```bash
+db2 "CONNECT RESET" >/dev/null 2>&1 || true
+db2 terminate >/dev/null 2>&1 || true
+```
+- **Read-only audit boundary:** This verification suite changes zero OS, instance, or database settings.
+- **Escalation boundary:** If any pillar fails (e.g., `DB2INST1` still holds `DATAACCESS`, `.p12` keystore is absent from DR, `THP != [never]`, or `AUTO_DEL_REC_OBJ=OFF`), mark the Operational Readiness Review **NO-GO** and escalate remediation to the owning `SECADM`, Linux SA, or DBA before production cutover.
 
 ---
 
@@ -209,6 +224,32 @@ db2 "CONNECT RESET"
 
 **Expected Result:** Produces a clear gap assessment showing exactly which enterprise controls are active vs. missing on `LABDB`.
 
+#### Safe Failure Drill:
+Run a read-only ORR gate check against `LABDB` to observe `[FAIL] NO-GO` detection when enterprise controls (such as `DATAACCESS` revocation on `DB2INST1` or archive logging) are not yet enabled in a disposable lab:
+```bash
+db2 "CONNECT TO LABDB" >/dev/null
+DATAACC=$(db2 -x "SELECT DATAACCESSAUTH FROM SYSCAT.DBAUTH WHERE GRANTEE='DB2INST1'" | tr -d '[:space:]')
+LOGMETH=$(db2 -x "SELECT VALUE FROM SYSIBMADM.DBCFG WHERE NAME='logarchmeth1'" | tr -d '[:space:]')
+echo "DB2INST1 DATAACCESS=${DATAACC} | LOGARCHMETH1=${LOGMETH}"
+if [[ "${DATAACC}" == "Y" || "${LOGMETH}" == "OFF" ]]; then
+    echo "[FAIL] ORR Gate = NO-GO (remediate Pillar 2/3 gaps before production sign-off)"
+else
+    echo "[PASS] Pillar 2/3 baseline checks passed"
+fi
+db2 "CONNECT RESET" >/dev/null
+```
+
+#### Cleanup / Reset:
+```bash
+db2 "CONNECT RESET" >/dev/null 2>&1 || true
+db2 terminate >/dev/null 2>&1 || true
+unset DATAACC LOGMETH 2>/dev/null || true
+```
+*(Read-only ORR verification lab; no database objects, grants, or configuration parameters were modified.)*
+
+#### Explanation:
+Cross-domain ORR checks catch silent production blockers—such as `DB2INST1` retaining `DATAACCESS`, `LOGARCHMETH1=OFF`, or missing RCAC/thresholds—by validating OS, resilience, security, performance, and operational controls together rather than in isolated unit tests.
+
 ---
 
 ## 9. Check Understanding
@@ -239,4 +280,9 @@ db2 "CONNECT RESET"
 - [K-03: Availability/Change Practicum: HADR, Upgrade, and Rollback](K-03-availability-change-practicum-hadr-upgrade.md)
 
 ### Authoritative References:
-- [IBM Documentation: IBM Db2 LUW 12.1 Documentation Portal](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)
+- [IBM Documentation: Configuring TLS support in Db2](https://www.ibm.com/docs/en/db2/12.1?topic=server-configuring-tls-support-db2)
+- [IBM Documentation: Overview of Db2 native encryption](https://www.ibm.com/docs/en/db2/12.1?topic=encryption-overview-db2-native)
+- [IBM Documentation: High availability disaster recovery (HADR)](https://www.ibm.com/docs/en/db2/12.1?topic=hadr-high-availability-disaster-recovery)
+- [IBM Documentation: BACKUP DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-backup-database-command)
+- [IBM Documentation: MON_GET_DATABASE table function - Get database metrics](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)

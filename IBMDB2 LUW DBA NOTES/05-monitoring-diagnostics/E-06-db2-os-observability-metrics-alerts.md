@@ -150,6 +150,10 @@ vmstat 1 2 | tail -n 1
 df -hP /db2data /db2log /db2arch
 ```
 
+#### Step 5: Escalation / Stop Boundary
+- For read-only SLI collectors, if a `MON_GET_*` query fails with `SQL0801N` immediately after reactivation, verify every denominator uses `NULLIF(..., 0)`.
+- If SQL monitoring queries hang due to engine latch or agent contention, **stop** polling via SQL and switch immediately to latch-free `db2pd` triage (`E-01` / `E-03`) to avoid adding connection pressure.
+
 ---
 
 ## 6. Worked Example
@@ -233,9 +237,21 @@ db2 -x "SELECT SUM(POOL_DATA_L_READS) FROM TABLE(MON_GET_BUFFERPOOL('', -2))"
 
 # 4. Pair with OS filesystem gauge
 df -hP /db2data /db2log 2>/dev/null || df -hP /
+
+# 5. Safe Failure Drill: Test divide-by-zero behavior without NULLIF vs with NULLIF
+db2 "SELECT 100.0 * 0 / 0 FROM SYSIBM.SYSDUMMY1"
+# Expect SQL0801N (Division by zero)!
+db2 "SELECT COALESCE(DEC(100.0 * 0 / NULLIF(0, 0), 5, 2), 0.0) FROM SYSIBM.SYSDUMMY1"
+# Expect clean 0.00!
+
+# 6. Cleanup / Reset (Read-only lab; disconnect and reset CLP)
+db2 "CONNECT RESET"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Query returns clean `0.0` percentages even on idle systems with zero `SQL0801N` exceptions.
+**Expected Result:** Consolidated SLI queries return clean `0.0` percentages with zero `SQL0801N` exceptions, while the unguarded query triggers `SQL0801N` predictably.
+
+**Explanation:** Cumulative `MON_GET_*` counters reset to `0` at database activation, so `NULLIF(<denom>, 0)` prevents collector crashes on idle/newly started databases while interval deltas (`T2 - T1`) prevent stale historical spikes from triggering false alerts.
 
 ---
 
@@ -267,5 +283,5 @@ df -hP /db2data /db2log 2>/dev/null || df -hP /
 - [J-05: Scheduling, Alerting, Dashboards, and Operational Reports](../10-automation-operational-engineering/J-05-scheduling-alerting-dashboards-credentials.md)
 
 ### Authoritative References:
-- [IBM Documentation: MON_GET_DATABASE and MON_GET_TRANSACTION_LOG](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Best practices for Db2 monitoring and SLIs](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)
+- [IBM Documentation: MON_GET_TABLESPACE table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-tablespace)

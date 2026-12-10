@@ -147,6 +147,11 @@ db2 "SELECT COLNAME, TYPE, COLVALUE, VALCOUNT FROM SYSCAT.COLDIST WHERE TABSCHEM
 db2 "SELECT COLGROUPCARD, NUMCOLUMNS FROM SYSCAT.COLGROUPS WHERE TABSCHEMA='APP' AND TABNAME='ORDERS'"
 ```
 
+#### Step 5: Rollback / Escalation Boundary
+- Always record the previous `STATISTICS_PROFILE` from `SYSCAT.TABLES` (Step 1) before overwriting it with `SET PROFILE`.
+- **Rollback:** If `REOPT ALWAYS` causes `TOTAL_COMPILE_TIME` CPU spikes, revert immediately via `db2 "REBIND PACKAGE app.PKG_ORDERS REOPT NONE"` (or `REOPT ONCE`). To remove a custom statistics profile, run `db2 "RUNSTATS ON TABLE app.orders UNSET PROFILE"`.
+- **Escalation Boundary:** If fresh distribution/column-group stats fail to fix a critical plan regression, capture `db2exfmt` before/after and escalate to evaluate an Optimization Guideline (`OPTPROFILE`) rather than disabling `AUTO_RUNSTATS` database-wide.
+
 ---
 
 ## 6. Worked Example
@@ -242,6 +247,15 @@ db2 "CONNECT RESET"
 
 **Expected Result:** `STATISTICS_PROFILE` is stored cleanly in `SYSCAT.TABLES`, and `USE PROFILE` replays the exact custom options.
 
+#### Safe Failure Drill:
+- Compare `SYSCAT.COLDIST` bucket counts and `SYSCAT.COLGROUPS` before vs. after `SET PROFILE`: observe how running a bare `RUNSTATS ON TABLE app.orders` *without* `USE PROFILE` or `SET PROFILE` would drop custom frequency/quantile/column-group statistics back to basic `CARD`/`COLCARD` estimates.
+
+#### Cleanup / Reset:
+- Run `db2 "CONNECT RESET"`. If you want to revert `app.orders` to its prior statistics profile state after the lab, run `db2 "RUNSTATS ON TABLE app.orders UNSET PROFILE"` (otherwise retain the improved profile intentionally).
+
+#### Explanation:
+- Distribution (`NUM_FREQVALUES`, `NUM_QUANTILES`) and column-group (`((cust_id, status))`) statistics cure optimizer uniformity and independence errors, while `SET PROFILE` ensures `AUTO_RUNSTATS` preserves them automatically.
+
 ---
 
 ## 9. Check Understanding
@@ -272,5 +286,5 @@ db2 "CONNECT RESET"
 - [H-02: Compilation, Access Plans, EXPLAIN, and `db2exfmt`](H-02-compilation-access-plans-explain-db2exfmt.md)
 
 ### Authoritative References:
-- [IBM Documentation: RUNSTATS command and statistics profiles](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: REOPT bind option](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Collecting catalog statistics (RUNSTATS)](https://www.ibm.com/docs/en/db2/12.1?topic=statistics-collecting-catalog)
+- [IBM Documentation: Rebinding existing packages (REBIND)](https://www.ibm.com/docs/en/db2/12.1?topic=command-rebinding-existing-packages-rebind)

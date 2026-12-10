@@ -130,8 +130,9 @@ db2 "CONNECT RESET"
 ```
 *Expected Output:* `Rollforward status = not pending`, `app.orders` retains pre-delete rows!
 
-#### Step 5: Recovery Restart Boundary
-If `QUERY STATUS` after Step 2 shows you stopped 5 minutes *too early* (e.g. `14:25:00` instead of `14:30:00`), because you did **not** issue `COMPLETE` yet, you can simply run `ROLLFORWARD DB LABDB TO 2026-12-10-14.30.00.000000 USING UTC` to move forward! If you *already* issued `COMPLETE`, you must re-run `RESTORE DATABASE` from the backup image.
+#### Step 5: Rollback / Recovery Boundary (`STOP`/`COMPLETE` Irreversibility)
+- **Resumable Before `STOP`/`COMPLETE`:** If `QUERY STATUS` after Step 2 shows you stopped 5 minutes *too early* (e.g., `14:25:00` instead of `14:30:00`) or missed a log file (`SQL1268N`), because you did **not** issue `STOP` or `COMPLETE` yet, the database remains in `DB working` state and you can simply stage the missing logs in `OVERFLOW LOG PATH` or run `ROLLFORWARD DB LABDB TO 2026-12-10-14.30.00.000000 USING UTC` to move forward.
+- **Irreversible After `STOP`/`COMPLETE`:** Issuing `ROLLFORWARD ... STOP` or `COMPLETE` is **irreversible**—it rolls back open uncommitted transactions, closes the recovery branch, increments the Log Chain (`C0000000` -> `C0000001`), and opens the database. Once executed, no additional pre-recovery logs can be applied without starting `RESTORE DATABASE` over from scratch.
 
 ---
 
@@ -236,12 +237,20 @@ db2 "ROLLFORWARD DATABASE RF_LAB QUERY STATUS"
 db2 "ROLLFORWARD DATABASE RF_LAB COMPLETE"
 db2 "ROLLFORWARD DATABASE RF_LAB QUERY STATUS"
 
-# 6. Cleanup
+# 6. Safe Failure Drill: Attempt another ROLLFORWARD after COMPLETE (Irreversibility proof)
+db2 "ROLLFORWARD DATABASE RF_LAB TO END OF LOGS"
+# Expect SQL1260N ("not configured for roll-forward" / not pending) proving COMPLETE permanently closed the chain!
+
+# 7. Cleanup / Reset
 db2 "DROP DATABASE RF_LAB"
 rm -rf /tmp/rf_*
+unset IMG TS
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Status transitions cleanly: `DB pending` -> `DB working` -> `not pending`.
+**Expected Result:** Status transitions cleanly: `DB pending` -> `DB working` -> `not pending`, and post-`COMPLETE` rollforward attempts fail predictably with `SQL1260N`.
+
+**Explanation:** Separating log replay (`ROLLFORWARD` without `STOP`/`COMPLETE`) from finalization (`COMPLETE`/`STOP`) keeps the recovery timeline open in `DB working` state so you can verify `Last committed transaction` and supply missing logs before irreversibly starting a new log chain.
 
 ---
 
@@ -274,5 +283,5 @@ rm -rf /tmp/rf_*
 - [F-09: Recovery Failure Drills, Decision Trees, and Measured RTO](F-09-recovery-failure-drills-decision-trees-rto.md)
 
 ### Authoritative References:
-- [IBM Documentation: ROLLFORWARD DATABASE command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Minimum recovery time and point-in-time recovery](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: ROLLFORWARD DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-rollforward-command)
+- [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)

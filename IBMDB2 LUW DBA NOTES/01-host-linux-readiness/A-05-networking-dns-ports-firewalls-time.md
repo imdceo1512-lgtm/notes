@@ -138,11 +138,12 @@ tcp   LISTEN 0      128          0.0.0.0:50000      0.0.0.0:*    users:(("db2sys
 ```
 
 #### Step 5: Rollback / Escalation Boundary
-If the port was opened incorrectly:
+If the port was opened on the wrong zone or firewall rule must be reverted:
 ```bash
 firewall-cmd --permanent --zone=internal --remove-port=50000/tcp
 firewall-cmd --reload
 ```
+If `db2start` still fails to bind TCP/IP (`SQL5043N`), verify `SVCENAME` is unoccupied in `ss -tulpn` and escalate to network/security teams if upstream corporate firewalls or SELinux policies block socket binding.
 
 ---
 
@@ -252,17 +253,25 @@ getent hosts $(hostname)
 # 3. Check firewall rules for Db2 port
 sudo firewall-cmd --list-ports
 
-# 4. Failure Drill: Simulate a blocked port test using netcat listener
-# In terminal A:
-nc -l -p 50099
-# In terminal B (simulate client probe):
+# 4. Safe Failure Drill: Probe an unbound port (simulates SQL30081N rc=111), then bind test listener
+nc -zv 127.0.0.1 50099 || echo "Expected Connection Refused on unbound port"
+nc -l -p 50099 >/dev/null 2>&1 &
+NC_PID=$!
+sleep 1
 nc -zv 127.0.0.1 50099
 
 # 5. Validate Chrony time tracking
 chronyc tracking
+
+# 6. Cleanup / Reset: Stop temporary netcat listener and unset temp shell var
+kill ${NC_PID} 2>/dev/null || true
+wait ${NC_PID} 2>/dev/null || true
+unset NC_PID
 ```
 
-**Expected Result:** Netcat confirms local socket establishment; `chronyc tracking` shows synchronized clock.
+**Expected Result:** Probing port `50099` before binding fails immediately (`Connection refused`), probing after starting `nc` succeeds, `chronyc tracking` reports synchronized time, and port `50099` is closed after cleanup.
+
+**Explanation:** Distinguishing an unbound/rejected port (`rc=111 Connection refused`) from a silently dropped packet (`rc=110 Connection timed out`) immediately tells you whether to inspect `db2tcpcm` (`DB2COMM`/`SVCENAME`) or firewall drop rules.
 
 ---
 
@@ -296,5 +305,7 @@ chronyc tracking
 - [D-06: Layer-by-Layer Security and Connectivity Diagnosis](../04-security-connectivity/D-06-layered-security-connectivity-diagnosis.md)
 
 ### Authoritative References:
-- [IBM Documentation: TCP/IP communication configuration for Db2](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: SQL30081N communication error troubleshooting](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2set — Db2 profile registry command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2set-db2-profile-registry)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)
+- [Chrony Documentation](https://chrony.tuxfamily.org/documentation.html)
+- [Chrony Configuration Reference (chrony.conf)](https://chrony.tuxfamily.org/doc/latest/chrony.conf.html)

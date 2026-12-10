@@ -102,6 +102,10 @@ date -u
 #### Step 3: Expected Result
 - Every gate outputs explicit verifiable evidence (`PEER`, `LOG_GAP=0`, `Image Verification Complete - successful`, `DBT5508I`) before crossing any cutover or one-way boundary.
 
+#### Step 4: Rollback / Escalation Boundary
+- **Read-only gate boundary:** Steps 1–2 only inspect HADR state, backup CRC integrity, and `db2ckupgrade` logs without modifying instance or database state.
+- **Stop / Escalation boundary:** If `HADR_STATE != PEER` (for planned takeover), `db2ckbkp` fails, `DBT5508I` is missing, or remaining window `< T_restore`, declare **NO-GO** immediately and escalate to the Change Advisory Board / engineering lead rather than crossing any one-way gate.
+
 ---
 
 ## 6. Worked Example
@@ -162,6 +166,29 @@ db2 "CONNECT RESET"
 
 **Expected Result:** Clean readiness audit demonstrating exact gate inputs before approving any failover or upgrade window.
 
+#### Safe Failure Drill:
+Simulate a Stop-Clock **NO-GO** gate check (remaining window = 30 minutes vs. measured restore RTO = 45 minutes) and inspect HADR gate behavior on a non-PEER/standalone database:
+```bash
+python3 - << 'EOF'
+window_remaining_min = 30
+measured_restore_rto_min = 45
+smoke_test_min = 10
+margin = window_remaining_min - (measured_restore_rto_min + smoke_test_min)
+print(f"Stop-Clock Margin: {margin} min -> Decision: {'GO' if margin > 0 else 'NO-GO (abort before UPGRADE DATABASE!)'}")
+EOF
+db2pd -db LABDB -hadr | grep -iE "HADR_STATE|not activated|not enabled" || true
+```
+
+#### Cleanup / Reset:
+```bash
+db2 "CONNECT RESET" >/dev/null 2>&1 || true
+db2 terminate >/dev/null 2>&1 || true
+```
+*(Read-only readiness audit; no HADR state, binaries, or database catalogs were modified.)*
+
+#### Explanation:
+Evaluating `HADR_STATE`, `db2ckbkp`, `SYSCAT.PACKAGES`, and the Stop-Clock margin *before* crossing one-way gates (`TAKEOVER HADR BY FORCE` or `UPGRADE DATABASE`) enforces objective Go/No-Go discipline and guarantees fallback remains feasible inside the maintenance window.
+
 ---
 
 ## 9. Check Understanding
@@ -192,4 +219,6 @@ db2 "CONNECT RESET"
 - [I-03: Db2 Upgrade Planning, Prechecks, and Fallback Limits](../09-change-upgrades-migration-architecture/I-03-db2-upgrade-planning-prechecks-fallback.md)
 
 ### Authoritative References:
-- [IBM Documentation: HADR failover and rolling fix pack updates](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: High availability disaster recovery (HADR)](https://www.ibm.com/docs/en/db2/12.1?topic=hadr-high-availability-disaster-recovery)
+- [IBM Documentation: TAKEOVER HADR command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-takeover-hadr-command)
+- [IBM Documentation: UPGRADE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-upgrade-database-command)

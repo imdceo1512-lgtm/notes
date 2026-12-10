@@ -134,6 +134,11 @@ echo "Recovery Completed (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "Measured RTO: ${RTO_SEC} seconds"
 ```
 
+#### Step 4: Rollback / Recovery Boundary
+- **Corrupt Backup Image (`db2ckbkp` failure):** Abandon the corrupt `.001` image immediately and fall back to the `N-1` verified Full/Incremental image + archived logs rather than forcing a broken restore.
+- **Missing Log (`SQL1268N`) While `DB working`:** **Do not** run `ROLLFORWARD ... STOP` or `COMPLETE` while searching for missing logs; `COMPLETE` is irreversible and forces a full re-restore if the log is later found. Only issue `COMPLETE` with Incident Commander approval of any RPO gap (and only if past Minimum Recovery Time).
+- **Out-of-Order Incremental (`SQL2570N`) or Hang During Undo:** Abort misordered incremental chains with `RESTORE DATABASE <DB> ABORT` and re-run `db2ckrst`; if `db2pd -db <DB> -recovery` shows active backward Undo progress, wait for completion rather than running `kill -9`.
+
 ---
 
 ## 6. Worked Example
@@ -223,8 +228,11 @@ T0=$(date -u +%s)
 IMG=$(ls -t /tmp/lab_bkp/LABDB.0.*.001 | head -n 1)
 TS=$(db2ckbkp -h "${IMG}" | awk -F'-- ' '/Timestamp/{gsub(/ /,"",$2); print $2}')
 
-# 2. Precheck image integrity
+# 2. Precheck image integrity + Safe Failure Drill (simulate corrupt image detection before restoring)
 db2ckbkp "${IMG}"
+head -c 1024 "${IMG}" > /tmp/drill_bad.001
+db2ckbkp /tmp/drill_bad.001
+# Expect db2ckbkp to fail on /tmp/drill_bad.001, validating the decision to use verified ${IMG}!
 
 # 3. Restore to test clone DRILLDB
 mkdir -p /tmp/drill_data /tmp/drill_dbp /tmp/drill_logs /tmp/drill_ext
@@ -245,12 +253,16 @@ db2 "CONNECT RESET"
 T1=$(date -u +%s)
 echo "Measured Lab Drill RTO: $((T1 - T0)) seconds"
 
-# 6. Cleanup
+# 6. Cleanup / Reset
 db2 "DROP DATABASE DRILLDB"
-rm -rf /tmp/drill_*
+rm -rf /tmp/drill_* /tmp/drill_bad.001
+unset T0 T1 IMG TS
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Image validates, `DRILLDB` restores and opens via two-step rollforward, and exact RTO in seconds is recorded.
+**Expected Result:** `db2ckbkp` catches the truncated drill image while validating the real image, `DRILLDB` restores and opens via two-step rollforward, and exact RTO in seconds is recorded.
+
+**Explanation:** Pre-validating backup CRC checksums (`db2ckbkp`), staging logs via `OVERFLOW LOG PATH`, and inspecting `QUERY STATUS` before issuing `COMPLETE` avoids dead-end restores and measures true end-to-end RTO from incident start to validated SQL smoke test.
 
 ---
 
@@ -285,5 +297,6 @@ rm -rf /tmp/drill_*
 - [K-02: Recovery Practicum: Full, Incremental, PIT, and Tablespace](../11-senior-dba-capstone/K-02-recovery-practicum-full-incr-pit-tbsp.md)
 
 ### Authoritative References:
-- [IBM Documentation: Troubleshooting database recovery and rollforward](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2pd -recovery option](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)
+- [IBM Documentation: db2pd — Monitor and troubleshoot Db2 database](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)
+- [IBM Documentation: ROLLFORWARD DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-rollforward-command)

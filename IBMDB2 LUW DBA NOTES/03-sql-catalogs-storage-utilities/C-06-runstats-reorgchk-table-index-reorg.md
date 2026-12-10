@@ -149,15 +149,17 @@ db2 "SELECT TABNAME, REORG_TYPE, REORG_PHASE, REORG_STATUS, REORG_COMPLETION \
      WHERE TABSCHEMA = 'APP'"
 ```
 
-#### Step 5: State Control Boundary (Pause / Stop)
-If log utilization spikes during online reorganization:
-```bash
-# Pause active in-place REORG
-db2 "REORG TABLE app.orders INPLACE PAUSE"
+#### Step 5: Rollback / Escalation Boundary
+- **In-Place REORG (`INPLACE`):** Fully logged and safely controllable across phases. If transaction log utilization spikes or an OLTP peak begins, suspend or abort safely:
+  ```bash
+  # Pause active in-place REORG (can resume later with INPLACE RESUME)
+  db2 "REORG TABLE app.orders INPLACE PAUSE"
 
-# Stop active in-place REORG completely
-db2 "REORG TABLE app.orders INPLACE STOP"
-```
+  # Stop active in-place REORG cleanly (leaves table online and consistent)
+  db2 "REORG TABLE app.orders INPLACE STOP"
+  ```
+- **Classic / Offline REORG:** Cannot be paused or rolled back mid-`REPLACE` once pointer swapping begins. If interrupted during `SORT` or `BUILD`, the original table remains intact; if a failure or corruption occurs during `REPLACE` or `TEMPSPACE` exhaustion strikes, **escalate immediately** to `db2diag.log` analysis and database/tablespace backup restore—never delete or alter container files at the OS level. If `ALLOW READ ACCESS` stalls at `REPLACE` waiting for a `Z` lock, force only the blocking `IS` reader (`FORCE APPLICATION (<reader_handle>)`) rather than killing `db2sysc`.
+- **`RUNSTATS`:** Updating statistics does not alter table data, though refreshed cardinalities can shift optimizer access plans. If a plan regresses after `RUNSTATS`, escalate by capturing/restoring prior stats (`db2look -m`) or re-running `RUNSTATS` with `WITH DISTRIBUTION` and appropriate sampling.
 
 ---
 
@@ -273,17 +275,26 @@ db2 "REORG TABLE app.orders INPLACE ALLOW WRITE ACCESS"
 # 4. Monitor REORG status
 db2 "SELECT TABNAME, REORG_TYPE, REORG_PHASE, REORG_STATUS FROM TABLE(MON_GET_REORG_STATUS(-2))"
 
-# 5. Execute online index cleanup
+# 5. Safe Failure Drill: Issue INPLACE PAUSE when no REORG is active to observe SQL2219N rc=1
+db2 "REORG TABLE app.orders INPLACE PAUSE" || echo "Expected SQL2219N rc=1 when no INPLACE REORG is active"
+
+# 6. Execute online index cleanup
 db2 "REORG INDEXES ALL FOR TABLE app.orders ALLOW WRITE ACCESS CLEANUP ONLY ALL"
 
-# 6. Refresh statistics
+# 7. Refresh statistics
 db2 "RUNSTATS ON TABLE app.orders WITH DISTRIBUTION AND SAMPLED DETAILED INDEXES ALL ALLOW WRITE ACCESS"
 
-# 7. Check updated catalog statistics timestamp
+# 8. Check updated catalog statistics timestamp
 db2 "SELECT TABNAME, STATS_TIME FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' AND TABNAME='ORDERS'"
+
+# 9. Cleanup / Reset: Confirm no REORG remains paused/active and terminate CLP
+db2 "SELECT TABNAME, REORG_STATUS FROM TABLE(MON_GET_REORG_STATUS(-2)) WHERE TABSCHEMA='APP'"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** In-place REORG completes cleanly, index cleanup runs online, and `SYSCAT.TABLES.STATS_TIME` updates.
+**Expected Result:** In-place REORG completes cleanly, issuing `INPLACE PAUSE` after completion safely reports `SQL2219N rc=1`, index cleanup runs online, and `SYSCAT.TABLES.STATS_TIME` updates.
+
+**Explanation:** `INPLACE` REORG allows non-blocking `PAUSE`/`RESUME`/`STOP` lifecycle control and logs row moves, whereas `RUNSTATS` updates `SYSCAT` statistics afterward so the optimizer accurately prices access paths against the compacted table and indexes.
 
 ---
 
@@ -318,5 +329,7 @@ db2 "SELECT TABNAME, STATS_TIME FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' AND TAB
 - [H-03: Statistics, Cardinality, Skew, and Optimizer Rebind](../08-performance-concurrency-maintenance/H-03-statistics-cardinality-skew-reopt-rebind.md)
 
 ### Authoritative References:
-- [IBM Documentation: REORG TABLE command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: RUNSTATS command](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: REORG TABLE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-reorg-table)
+- [IBM Documentation: REORG INDEX/INDEXES command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-reorg-index-indexes)
+- [IBM Documentation: Collecting catalog statistics (RUNSTATS)](https://www.ibm.com/docs/en/db2/12.1?topic=statistics-collecting-catalog)
+- [IBM Documentation: Monitoring table reorganization (MON_GET_REORG_STATUS)](https://www.ibm.com/docs/en/db2/12.1?topic=tables-monitoring-table-reorganization)

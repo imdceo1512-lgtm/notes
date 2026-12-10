@@ -5,8 +5,8 @@ Lesson ID: D-04
 Domain: 04-security-connectivity
 Baseline: IBM Db2 LUW 12.1 on Linux x86-64 (single-member lab database LABDB)
 Platform/Topology Notes:
-  - Linux x86-64: GSKit (gsk8capicmd_64) for CMS (.kdb/.sth) and PKCS#12 (.p12) keystores; TLS 1.2/1.3; KMIP centralized key managers.
-  - AIX / Windows: Identical GSKit CLI (gsk8capicmd_64) and DBM/DB CFG SSL_* / KEYSTORE_* parameters.
+  - Linux x86-64: GSKit (`gsk8capicmd_64` in Db2 12.1.0–12.1.4; `gsk9certutil` in Db2 12.1.5+ with IBM GSKit 9) for CMS (`.kdb`/`.sth`) and PKCS#12 (`.p12`) keystores; TLS 1.2/1.3; KMIP centralized key managers.
+  - AIX / Windows: Identical GSKit CLI (`gsk8capicmd_64` / `gsk9certutil` in 12.1.5+) and DBM/DB CFG SSL_* / KEYSTORE_* parameters.
   - DPF / pureScale: All partitions/members must share or maintain synchronized keystores (PKCS#12 or KMIP) and TLS server certificates.
 Required Authority: SYSADM (TLS DBM CFG & keystore creation); SECADM (master key rotation via ADMIN_ROTATE_MASTER_KEY); OS db2inst1.
 Verification Status: Reference-checked against official IBM Db2 12.1 documentation; not yet executed in live lab.
@@ -28,7 +28,7 @@ Verification Status: Reference-checked against official IBM Db2 12.1 documentati
 
 ### Two Independent Encryption Architectures: TLS vs. Native Encryption
 
-A common beginner mistake is confusing TLS (wire encryption) with Native Encryption (disk encryption). They use separate parameters, separate key lifecycles, and solve different threat models—though both use IBM Global Security Kit (`gsk8capicmd_64`).
+A common beginner mistake is confusing TLS (wire encryption) with Native Encryption (disk encryption). They use separate parameters, separate key lifecycles, and solve different threat models—though both use IBM Global Security Kit (`gsk8capicmd_64` in Db2 12.1.0–12.1.4; starting in Db2 12.1.5, IBM GSKit 9 replaces `gsk8capicmd` with `gsk9certutil`).
 
 ```mermaid
 flowchart TD
@@ -100,8 +100,8 @@ Periodic Master Key rotation (CALL SYSPROC.ADMIN_ROTATE_MASTER_KEY(NULL)) -> Re-
 
 #### Step 1: Precheck GSKit Binary & TLS Ports
 ```bash
-# Verify GSKit tool and ensure port 50443 is free
-which gsk8capicmd_64
+# Verify GSKit tool (gsk8capicmd_64 on Db2 12.1.0-12.1.4; gsk9certutil starting in Db2 12.1.5 / GSKit 9)
+which gsk8capicmd_64 gsk9certutil 2>/dev/null
 ss -tulpn | grep 50443 || echo "Port 50443 available"
 ```
 
@@ -152,7 +152,13 @@ openssl s_client -connect 127.0.0.1:50443 -tls1_2 </dev/null
 *Identity:* `db2inst1` (`SYSADM`) / `SECADM`  
 *Required Authority:* `SYSADM` (keystore & `CREATE DB`); `SECADM` (`ADMIN_ROTATE_MASTER_KEY`)
 
-#### Step 1: Create Encryption Keystore and Enable Instance Keystore Config
+#### Step 1: Precheck Existing Keystore Settings & Directory
+```bash
+db2 "GET DBM CFG" | grep -iE "KEYSTORE_TYPE|KEYSTORE_LOCATION"
+mkdir -p /home/db2inst1/keystore && chmod 700 /home/db2inst1/keystore
+```
+
+#### Step 2: Create Encryption Keystore and Enable Instance Keystore Config
 ```bash
 # 1. Create dedicated keystore for data-at-rest master keys
 gsk8capicmd_64 -keydb -create -db /home/db2inst1/keystore/db2_enc.p12 -type pkcs12 -stash -pw "<strong_enc_pw>"
@@ -164,7 +170,7 @@ db2 "UPDATE DBM CFG USING KEYSTORE_LOCATION /home/db2inst1/keystore/db2_enc.p12"
 db2stop && db2start
 ```
 
-#### Step 2: Create Encrypted Database, Rotate Key & Run Encrypted Backup
+#### Step 3: Create Encrypted Database, Rotate Key & Run Encrypted Backup
 ```bash
 # 1. Create encrypted database (automatically generates Master Key in db2_enc.p12)
 db2 "CREATE DATABASE ENCDB ENCRYPT"
@@ -181,7 +187,7 @@ db2 "CALL SYSPROC.ADMIN_ROTATE_MASTER_KEY(NULL)"
 db2 "BACKUP DATABASE ENCDB TO /db2bkp ENCRYPT"
 ```
 
-#### Step 3: Rollback / Escalation Boundary
+#### Step 4: Rollback / Escalation Boundary
 - If TLS fails to start (`SQL5043N`), remove `SSL` from `db2set DB2COMM=TCPIP` and restart so plain TCP/IP stays available while fixing certificates.
 - **Never** delete `db2_enc.p12` to "reset" an encrypted database; restore the `.p12` from vault backup if damaged.
 
@@ -281,18 +287,20 @@ gsk8capicmd_64 -cert -create -db /tmp/lab_ks/test.p12 -stashed -label "lab_cert"
 # 3. Verify certificate details and stash access
 gsk8capicmd_64 -cert -details -db /tmp/lab_ks/test.p12 -stashed -label "lab_cert"
 
-# 4. Failure Drill: Move stash file aside and verify keystore access fails
+# 4. Safe Failure Drill: Move stash file aside and verify keystore access fails
 mv /tmp/lab_ks/test.sth /tmp/lab_ks/test.sth.bak
 gsk8capicmd_64 -cert -list -db /tmp/lab_ks/test.p12 -stashed
 # Expect error accessing stashed password!
 
-# 5. Restore stash and cleanup
+# 5. Cleanup / Reset: Restore stash and remove temporary lab keystore directory
 mv /tmp/lab_ks/test.sth.bak /tmp/lab_ks/test.sth
 gsk8capicmd_64 -cert -list -db /tmp/lab_ks/test.p12 -stashed
 rm -rf /tmp/lab_ks
 ```
 
 **Expected Result:** Certificate lists cleanly with stash present, fails predictably when stash is missing, and cleans up safely.
+
+**Explanation:** Stashed GSKit operations (`-stashed`) rely on the matching `.sth` file alongside the `.p12` keystore; removing or misplacing `.sth` (or breaking permissions) immediately prevents Db2 from opening the keystore at `db2start` or `ACTIVATE DATABASE`.
 
 ---
 
@@ -326,5 +334,5 @@ rm -rf /tmp/lab_ks
 - [F-02: RPO/RTO, Backup Design, Encryption, and Rehearsal](../06-logging-backup-recovery/F-02-rpo-rto-backup-design-retention-rehearsal.md)
 
 ### Authoritative References:
-- [IBM Documentation: Configuring Secure Sockets Layer (TLS) support](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Db2 native encryption overview and key management](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Configuring TLS support in Db2 servers](https://www.ibm.com/docs/en/db2/12.1?topic=server-configuring-tls-support-db2)
+- [IBM Documentation: Overview of Db2 native encryption](https://www.ibm.com/docs/en/db2/12.1?topic=encryption-overview-db2-native)

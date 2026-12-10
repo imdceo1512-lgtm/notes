@@ -139,8 +139,10 @@ db2 "GET DB CFG FOR LABDB" | grep -iE "DFT_QUERYOPT|DFT_DEGREE"
 db2 "GET DBM CFG" | grep -i INTRA_PARALLEL
 ```
 
-#### Step 5: Cleanup Boundary
-Clean old rows from `EXPLAIN_INSTANCE` periodically (`DELETE FROM EXPLAIN_INSTANCE WHERE EXPLAIN_TIME < CURRENT TIMESTAMP - 7 DAYS`) so EXPLAIN tables don't grow forever.
+#### Step 5: Rollback / Escalation & Cleanup Boundary
+- Always reset `SET CURRENT EXPLAIN MODE = NO` immediately after capturing a plan so subsequent statements in the session execute normally.
+- **Rollback:** If `SECTION_ACTUALS BASE` was enabled during diagnosis and adds measurable overhead, revert immediately via `db2 "UPDATE DB CFG FOR LABDB USING SECTION_ACTUALS NONE IMMEDIATE"`.
+- **Escalation Boundary:** If `EXPLAIN_*` tables are missing or version-mismatched (`SQL0219N`), never hand-create tables from legacy scripts—reinstall via `SYSPROC.SYSINSTALLOBJECTS('EXPLAIN', 'C', NULL, CURRENT SCHEMA)`. Clean old rows from `EXPLAIN_INSTANCE` periodically (`DELETE FROM EXPLAIN_INSTANCE WHERE EXPLAIN_TIME < CURRENT TIMESTAMP - 7 DAYS`) so EXPLAIN tables don't grow forever.
 
 ---
 
@@ -253,6 +255,15 @@ rm -f /tmp/lab_exfmt.txt
 
 **Expected Result:** `db2exfmt` formats the full operator tree, timeron cost, and scan/join predicates cleanly.
 
+#### Safe Failure Drill:
+- Test compile-only safety by enabling `SET CURRENT EXPLAIN MODE = EXPLAIN`, submitting a guarded DML statement such as `DELETE FROM app.orders WHERE 1 = 0` (or inspecting `EXPLAIN_INSTANCE`), and then immediately running `SET CURRENT EXPLAIN MODE = NO`—verifying Db2 writes the access plan without executing the DML. (Also note: running `MODE = EXPLAIN` in a schema lacking `EXPLAIN_*` tables safely fails with `SQL0219N` until `SYSINSTALLOBJECTS` is run.)
+
+#### Cleanup / Reset:
+- Ensure `SET CURRENT EXPLAIN MODE = NO` is active, run `db2 "CONNECT RESET"`, and verify `/tmp/lab_exfmt.txt` was removed (`rm -f /tmp/lab_exfmt.txt`). If needed, prune test entries from `EXPLAIN_INSTANCE` (`DELETE FROM EXPLAIN_INSTANCE WHERE EXPLAIN_TIME > CURRENT TIMESTAMP - 1 HOUR`).
+
+#### Explanation:
+- `SET CURRENT EXPLAIN MODE = EXPLAIN` captures full optimizer plans for any SQL (including DML) without execution, and `db2exfmt` formats the tree bottom-up so `TBSCAN` vs `IXSCAN` bottlenecks stand out immediately.
+
 ---
 
 ## 9. Check Understanding
@@ -283,5 +294,5 @@ rm -f /tmp/lab_exfmt.txt
 - [H-04: Index and Query Design, Read/Write Costs](H-04-index-query-design-read-write-costs.md)
 
 ### Authoritative References:
-- [IBM Documentation: db2exfmt — Explain table format command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: EXPLAIN_FROM_SECTION procedure and SECTION_ACTUALS](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2exfmt — Explain table format command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2exfmt-explain-table-format-command)
+- [IBM Documentation: EXPLAIN command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-explain)

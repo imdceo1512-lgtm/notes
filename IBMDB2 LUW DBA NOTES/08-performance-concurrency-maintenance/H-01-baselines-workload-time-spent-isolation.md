@@ -124,6 +124,10 @@ db2 "SELECT NUM_EXECUTIONS, \
 #### Step 4: Postcheck Verification
 Cross-check `LOG_WAIT_MS` or `BP_IO_MS` spikes against Linux `iostat -xz 1 3` (`A-04`).
 
+#### Step 5: Escalation / Stop Boundary
+- Read-only diagnostic workflow; do not drop/create indexes or resize bufferpools before identifying the top time-spent bucket.
+- **Stop & Escalate:** If `LOCK_WAIT_MS` or `LOG_WAIT_MS` exceeds `50%` of `TOTAL_ACT_TIME`, stop SQL/index tuning and escalate immediately to lock-chain triage (`MON_GET_LOCKWAITS`, `H-05`) or `/db2log` storage inspection (`iostat -xz`).
+
 ---
 
 ## 6. Worked Example
@@ -210,6 +214,15 @@ db2 "CONNECT RESET"
 
 **Expected Result:** Clean time-spent summary per service superclass and top 5 statements in package cache.
 
+#### Safe Failure Drill:
+- Inspect why `NULLIF(..., 0)` is mandatory in the ratio expressions (`READ_TO_RET_RATIO`): on an idle database or zero-execution statement, omitting `NULLIF` triggers `SQL0801N` (division by zero) and aborts the monitoring query.
+
+#### Cleanup / Reset:
+- Read-only diagnostic lab; `db2 "CONNECT RESET"` closes the connection cleanly with no schema, config, or package cache changes.
+
+#### Explanation:
+- Measuring `TOTAL_ACT_TIME` splits (`CPU_MS`, `LOCK_MS`, `IO_MS`, `LOG_MS`) isolates the dominant bottleneck scientifically before touching indexes or memory parameters.
+
 ---
 
 ## 9. Check Understanding
@@ -238,5 +251,5 @@ db2 "CONNECT RESET"
 - [H-05: Locks, Deadlocks, Isolation, and Concurrency](H-05-locks-deadlocks-isolation-concurrency.md)
 
 ### Authoritative References:
-- [IBM Documentation: Time-spent monitor elements and MON_GET_SERVICE_SUBCLASS](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: MON_GET_PKG_CACHE_STMT table function](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)
+- [IBM Documentation: EXPLAIN command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-explain)

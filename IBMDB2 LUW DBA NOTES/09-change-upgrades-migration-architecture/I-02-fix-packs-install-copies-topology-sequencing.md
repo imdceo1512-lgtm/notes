@@ -136,7 +136,7 @@ su - db2inst1 -c "db2level; db2licm -l"
 su - db2inst1 -c "db2 'SELECT COUNT(*) AS INVALID_PKGS FROM SYSCAT.PACKAGES WHERE VALID != '\''Y'\'''"
 ```
 
-#### Step 5: Rollback Boundary (Instant Revert to Base Copy)
+#### Step 5: Rollback / Escalation Boundary (Instant Revert to Base Copy)
 If critical regression appears after `db2iupdt`:
 ```bash
 # 1. Stop instance & clean IPC
@@ -146,6 +146,7 @@ su - db2inst1 -c "db2 force applications all; db2stop force; ipclean"
 # 3. Start instance and rebind (check IBM release notes for db2updv121 -r if used)
 su - db2inst1 -c "db2start && db2rbind LABDB -l /tmp/rollback_rbind.log all"
 ```
+- **Escalation Boundary:** Verify whether `db2updv121` applied non-reversible catalog updates in the Fix Pack release notes before reverting binaries; if `db2iupdt` fails due to stuck IPC/processes or cluster alerts (`pureScale`), stop and escalate rather than forcing `db2iupdt -f`.
 
 ---
 
@@ -235,6 +236,15 @@ db2 "CONNECT RESET"
 
 **Expected Result:** Complete binary copy inventory, license status, and IPC readiness checklist verified without disrupting `LABDB`.
 
+#### Safe Failure Drill:
+- Observe the active process and IPC output from Step 3 (`ps -ef | grep -E "db2sysc|db2fmp|db2fmcd"` and `ipcs -m`): while the instance is online, these checks are non-empty—confirming that the pre-`db2iupdt` gate **must** fail (`NO-GO`) until `db2stop` + `ipclean` clear every process and shared memory segment.
+
+#### Cleanup / Reset:
+- Read-only readiness audit lab; no install copies, instance symlinks, or database objects were modified. Run `db2 "TERMINATE"` if needed.
+
+#### Explanation:
+- Inventorying `db2ls -c`, `db2licm -l`, custom `sqllib` plugins, active IPC segments, and `SYSCAT.PACKAGES` ahead of patching prevents the two most common fix-pack failures: stranded `db2fmp` locks during `db2iupdt` and Trial-license reversions on the new install copy.
+
 ---
 
 ## 9. Check Understanding
@@ -267,5 +277,7 @@ db2 "CONNECT RESET"
 - [I-03: Db2 Upgrade Planning, Prechecks, and Fallback Limits](I-03-db2-upgrade-planning-prechecks-fallback.md)
 
 ### Authoritative References:
-- [IBM Documentation: Applying fix packs (out-of-place and HADR rolling)](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2updv121 command](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Applying fix packs to an instance](https://www.ibm.com/docs/en/db2/12.1?topic=pack-applying-fix-packs-instance)
+- [IBM Documentation: db2iupdt — Update instances command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2iupdt-update-instances-command)
+- [IBM Documentation: db2updv121 command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2updv121-update-database-version-mod-pack-fix-pack-command)
+- [IBM Documentation: Fix list for Db2 Version 12.1](https://www.ibm.com/docs/en/db2/12.1?topic=releases-fix-list-version)

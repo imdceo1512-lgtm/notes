@@ -75,9 +75,11 @@ flowchart TD
 *Identity:* `db2inst1`  
 *Required Authority:* `SYSADM` or `SYSCTRL`
 
-#### Step 1: Start RTO Stopwatch & Verify Image Chain
+#### Step 1: Precheck — Verify Free Space, Clone Name, RTO Stopwatch & Image Chain
 ```bash
 RTO_T0=$(date -u +%s)
+df -h /tmp
+db2 list db directory | grep -i "PIT_REC" && echo "ERROR: PIT_REC already exists!" || echo "OK: PIT_REC name is free"
 
 # Suppose chain is Full (10:00) -> Incr (12:00) -> Delta (14:00), and DROP TABLE happened at 14:35:00 UTC!
 # Note: Target PIT 14:34:55 UTC is >= Delta (14:00) MRT!
@@ -129,6 +131,15 @@ db2 "CONNECT RESET"
 RTO_T1=$(date -u +%s)
 echo "Measured Recovery Practicum RTO: $((RTO_T1 - RTO_T0)) seconds"
 ```
+
+#### Step 4: Rollback / Escalation Boundary
+```bash
+# Sidecar PIT_REC leaves live LABDB untouched; to abort/clean up PIT_REC:
+db2 "ROLLFORWARD DATABASE PIT_REC CANCEL" 2>/dev/null || true
+db2 "DROP DATABASE PIT_REC" 2>/dev/null || true
+rm -rf /tmp/pit_data /tmp/pit_dbp /tmp/pit_logs /tmp/pit_ext /tmp/pit_arch /tmp/rescued_orders.ixf
+```
+- **Escalation boundary:** Do **not** issue `ROLLFORWARD ... COMPLETE` if `QUERY STATUS` shows a missing log or unexpected `Last committed transaction` timestamp! If `db2ckbkp` fails CRC checks or required archive logs are missing from both `/tmp/pit_ext` and `/db2arch`, halt and escalate to backup/storage engineering to retrieve earlier backup/log copies.
 
 ---
 
@@ -204,13 +215,29 @@ db2 "CONNECT RESET"
 
 T1=$(date -u +%s)
 echo "K-02 Drill RTO: $((T1 - T0)) seconds"
-
-# Cleanup
-db2 "DROP DATABASE K02_DRILL"
-rm -rf /tmp/k02_*
 ```
 
 **Expected Result:** Full redirected restore, two-step rollforward, isolation update, and verification succeed with measured RTO.
+
+#### Safe Failure Drill:
+Before issuing `ROLLFORWARD ... COMPLETE` on `K02_DRILL` (right after `TO END OF BACKUP`), test requesting a future timestamp with `NORETRIEVE` to observe how Db2 preserves `ROLLFORWARD PENDING` without corrupting recovery when a log is unavailable:
+```bash
+# Run BEFORE 'ROLLFORWARD DATABASE K02_DRILL COMPLETE':
+db2 "ROLLFORWARD DATABASE K02_DRILL TO 2099-01-01-00.00.00.000000 USING UTC OVERFLOW LOG PATH ('/tmp/k02_ext') NORETRIEVE" || true
+db2 "ROLLFORWARD DATABASE K02_DRILL QUERY STATUS"
+```
+Observe `Rollforward status = DB pending`—because `COMPLETE` was withheld, you can still verify `QUERY STATUS` and finalize cleanly once ready!
+
+#### Cleanup / Reset:
+```bash
+db2 "DROP DATABASE K02_DRILL"
+rm -rf /tmp/k02_*
+unset T0 T1 IMG TS
+db2 list db directory | grep -i "K02_DRILL" || echo "Verified K02_DRILL removed"
+```
+
+#### Explanation:
+Running `RESTORE ... INTO K02_DRILL` with dedicated `ON`, `DBPATH ON`, `NEWLOGPATH`, and `LOGTARGET` directories isolates the recovery clone completely from live `LABDB`. Separating `ROLLFORWARD` from `ROLLFORWARD ... COMPLETE` lets you inspect `QUERY STATUS` (and recover from missing-log `NORETRIEVE` errors) before crossing the irreversible `COMPLETE` boundary.
 
 ---
 
@@ -243,4 +270,6 @@ rm -rf /tmp/k02_*
 - [F-09: Recovery Failure Drills, Decision Trees, and Measured RTO](../06-logging-backup-recovery/F-09-recovery-failure-drills-decision-trees-rto.md)
 
 ### Authoritative References:
-- [IBM Documentation: Db2 backup and recovery scenarios](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: BACKUP DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-backup-database-command)
+- [IBM Documentation: RESTORE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-restore-database)
+- [IBM Documentation: ROLLFORWARD DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-rollforward-command)

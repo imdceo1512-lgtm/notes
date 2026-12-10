@@ -152,8 +152,9 @@ db2 "SELECT TABNAME, CARD FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' ORDER BY TABN
 # Plus run exact SELECT COUNT(*) and SUM(total_amt) checks on critical business tables!
 ```
 
-#### Step 5: Rollback Boundary
+#### Step 5: Rollback / Escalation Boundary
 Because logical migration writes to a brand-new `TGTDB` while `SRCDB` remains untouched on the source host, **fallback before cutover is 100% lossless**—simply keep applications pointed at `SRCDB` until reconciliation signs off!
+- **Escalation Boundary:** If `db2move LOAD` logs `SQL3125W` character truncation or target row counts/`SUM()` checks diverge from `SRCDB`, **halt cutover**, keep `SRCDB` as system of record, and escalate to adjust column widths/`STRING_UNITS` or resolve rejected rows before re-loading.
 
 ---
 
@@ -248,6 +249,15 @@ cd ~ && rm -rf /tmp/lab_mig
 
 **Expected Result:** `db2look` and `db2move` produce complete portable DDL and IXF files, and reconciliation queries confirm catalog state.
 
+#### Safe Failure Drill:
+- Check `db2 "SELECT OS_NAME FROM SYSIBMADM.ENV_SYS_INFO"` and `db2 "GET DB CFG FOR LABDB" | grep -iE "CODESET|STRING_UNITS"`: confirm how differing OS/endianness (`AIX64` vs `LINUXX8664`) invalidates binary `RESTORE` (`SQL2542N`), and inspect `SYSCAT.COLUMNS WHERE IDENTITY='Y'` to verify which tables would suffer `SQL0803N` primary-key collisions after `LOAD` if `ALTER TABLE ... RESTART WITH` were skipped.
+
+#### Cleanup / Reset:
+- `db2 "CONNECT RESET"`, `cd ~`, and remove the staging directory (`rm -rf /tmp/lab_mig`); no target database objects were altered.
+
+#### Explanation:
+- `db2look` + `db2move` converts schemas and data into portable DDL and `.ixf` files across endianness/OS boundaries, while post-load `IDENTITY` synchronization and row-count reconciliation ensure safe cutover.
+
 ---
 
 ## 9. Check Understanding
@@ -278,5 +288,6 @@ cd ~ && rm -rf /tmp/lab_mig
 - [I-03: Db2 Upgrade Planning, Prechecks, and Fallback Limits](I-03-db2-upgrade-planning-prechecks-fallback.md)
 
 ### Authoritative References:
-- [IBM Documentation: Backup and restore across platforms and endianness](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2move and db2look utilities](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Backup and restore across operating systems and hardware platforms](https://www.ibm.com/docs/en/db2/12.1?topic=recovery-backup-restore-operations-between-different-operating-systems-hardware-platforms)
+- [IBM Documentation: db2look — Db2 statistics and DDL extraction tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2look)
+- [IBM Documentation: db2move — Database movement tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2move)

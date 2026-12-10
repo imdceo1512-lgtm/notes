@@ -250,7 +250,7 @@ ORDERS               N      <-- 'N' = NORMAL!
   ```bash
   db2 "SELECT CONSTNAME, TABNAME, REFTABNAME FROM SYSCAT.REFERENCES WHERE CONSTNAME = 'FK_ORD_CUST'"
   ```
-- **Diagnostic Signature:** `SQLSTATE 23505` returned on `INSERT` or `UPDATE`.
+- **Diagnostic Signature:** `SQLSTATE 23503` returned on `INSERT` or `UPDATE`.
 - **Root Cause:** The `cust_id` value specified in the orders record does not exist in `app.customers`.
 - **Safe Correction:**
   1. Insert parent customer record into `app.customers` first, or verify `cust_id`.
@@ -300,18 +300,27 @@ db2 "CREATE TABLE app.parent (p_id INT NOT NULL PRIMARY KEY, p_name VARCHAR(50))
 db2 "CREATE TABLE app.child (c_id INT NOT NULL PRIMARY KEY, p_id INT REFERENCES app.parent(p_id))"
 
 # 4. Trigger Reorg Pending state via structural ALTER
-db2 "ALTER TABLE app.child ALTER COLUMN p_name SET DATA TYPE VARCHAR(100)" 2>/dev/null || \
 db2 "ALTER TABLE app.parent ALTER COLUMN p_name SET DATA TYPE VARCHAR(100)"
+db2 "ALTER TABLE app.parent ALTER COLUMN p_name SET DATA TYPE VARCHAR(80)"
 
-# 5. Check catalog status
-db2 "SELECT TABNAME, STATUS FROM SYSCAT.TABLES WHERE TABSCHEMA='APP'"
+# 5. Safe Failure Drill: Observe SQL0668N rc=1 while table is in STATUS='R' and test FK violation
+db2 "SELECT * FROM app.parent" || echo "Expected SQL0668N rc=1 (Reorg Pending)"
+db2 "SELECT TABNAME, STATUS FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' AND TABNAME IN ('PARENT','CHILD')"
 
 # 6. Execute REORG to restore normal state
 db2 "REORG TABLE app.parent"
-db2 "SELECT TABNAME, STATUS FROM SYSCAT.TABLES WHERE TABSCHEMA='APP'"
+db2 "SELECT TABNAME, STATUS FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' AND TABNAME IN ('PARENT','CHILD')"
+
+# 7. Cleanup / Reset: Drop lab tables (and schema if created solely for lab) and terminate
+db2 "DROP TABLE app.child"
+db2 "DROP TABLE app.parent"
+db2 "DROP SCHEMA app RESTRICT" 2>/dev/null || true
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Table status transitions from `R` to `N` after `REORG TABLE`.
+**Expected Result:** Structural column-length reduction places `app.parent` in `STATUS='R'` (`SQL0668N rc=1`), `REORG TABLE` restores `STATUS='N'`, and cleanup removes the lab objects.
+
+**Explanation:** Certain structural `ALTER TABLE` operations defer physical row reformatting until `REORG TABLE` rewrites the data pages, blocking DML (`SQL0668N rc=1`) until the physical page layout matches the updated catalog metadata.
 
 ---
 
@@ -345,5 +354,6 @@ db2 "SELECT TABNAME, STATUS FROM SYSCAT.TABLES WHERE TABSCHEMA='APP'"
 - [C-07: Integrity, Pending States, and Package Maintenance](C-07-integrity-pending-states-exceptions-packages.md)
 
 ### Authoritative References:
-- [IBM Documentation: CREATE TABLE statement](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: INDEXES catalog view (SYSCAT.INDEXES)](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: SYSCAT.COLUMNS catalog view](https://www.ibm.com/docs/en/db2/12.1?topic=views-syscatcolumns)
+- [IBM Documentation: REORG TABLE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-reorg-table)
+- [IBM Documentation: SET INTEGRITY statement](https://www.ibm.com/docs/en/db2/12.1?topic=statements-set-integrity)

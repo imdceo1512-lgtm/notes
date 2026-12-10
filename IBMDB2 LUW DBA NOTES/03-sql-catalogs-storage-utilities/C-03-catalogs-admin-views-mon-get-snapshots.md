@@ -131,6 +131,9 @@ db2 "SELECT STMT_TEXT, NUM_EXEC_WITH_METRICS, TOTAL_ACT_TIME \
      ORDER BY TOTAL_ACT_TIME DESC FETCH FIRST 3 ROWS ONLY"
 ```
 
+#### Step 5: Escalation / Stop Boundary
+This procedure is strictly read-only. If `CARD = -1` appears for active tables, stop diagnostic guessing and run `RUNSTATS` (`C-06`) before analyzing query plans; if `MON_GET_*` fails with `SQL0440N` or `SQL0551N`, verify function arguments and `DATAACCESS` / `EXECUTE` grants rather than querying internal `SYSIBM.*` base tables directly.
+
 ---
 
 ## 6. Worked Example
@@ -224,9 +227,18 @@ db2 "SELECT BP_NAME, \
 
 # 4. Extract top CPU statement from package cache
 db2 "SELECT STMT_TEXT, TOTAL_CPU_TIME FROM TABLE(MON_GET_PKG_CACHE_STMT(NULL, NULL, NULL, -2)) FETCH FIRST 1 ROWS ONLY"
+
+# 5. Safe Failure Drill: Test zero-read / division-by-zero handling and bad routine signature
+db2 "VALUES (1 / 0)" || echo "Expected SQL0801N when NULLIF is omitted"
+db2 "SELECT * FROM TABLE(MON_GET_BUFFERPOOL('NONEXISTENT_BP', -2))"
+
+# 6. Cleanup / Reset: Read-only lab; disconnect CLP backend
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Catalog metadata and real-time monitoring metrics are returned cleanly without snapshot switches.
+**Expected Result:** Catalog metadata and real-time monitoring metrics return cleanly without snapshot switches; the division-by-zero drill safely raises `SQL0801N` without modifying database state.
+
+**Explanation:** `MON_GET_*` functions read directly from shared memory without acquiring legacy snapshot monitor switches, while wrapping denominators in `NULLIF(..., 0)` prevents monitoring dashboards from crashing on idle bufferpools.
 
 ---
 
@@ -259,5 +271,6 @@ db2 "SELECT STMT_TEXT, TOTAL_CPU_TIME FROM TABLE(MON_GET_PKG_CACHE_STMT(NULL, NU
 - [H-01: Baselines, Workload Measurement, and Time-Spent Model](../08-performance-concurrency-maintenance/H-01-baselines-workload-time-spent-isolation.md)
 
 ### Authoritative References:
-- [IBM Documentation: System catalog views (SYSCAT)](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: MON_GET_BUFFERPOOL table function](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: SYSCAT.COLUMNS catalog view](https://www.ibm.com/docs/en/db2/12.1?topic=views-syscatcolumns)
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)
+- [IBM Documentation: MON_GET_TABLESPACE table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-tablespace)

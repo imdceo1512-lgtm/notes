@@ -40,7 +40,7 @@ sequenceDiagram
     Note over App,Stby: SYNC: Primary Disk + Standby Disk ACK (Slowest, Max Durability)
     Note over App,Stby: NEARSYNC: Primary Disk + Standby Memory ACK (Zero RPO on single-host crash, Fast!)
     Note over App,Stby: ASYNC: Primary Disk + Primary TCP Send ACK (WAN-safe, small RPO)
-    Note over App,Stby: SUPERASYNC: Primary Disk ONLY (Never blocks Primary; NO PEER state!)
+    Note over App,Stby: SUPERASYNC: Primary Disk ONLY (Never blocks Primary, NO PEER state)
 
     App->>Prim: COMMIT
     Prim->>Prim: Flush Primary Active Log to Disk
@@ -134,6 +134,11 @@ db2 "UPDATE DB CFG FOR LABDB USING HADR_SYNCMODE NEARSYNC HADR_SPOOL_LIMIT AUTOM
 # db2set DB2_STANDBY_ISO=UR
 ```
 *(Verify via `GET DB CFG ... SHOW DETAIL` whether change requires HADR restart; `HADR_SYNCMODE` requires `STOP HADR` + `START HADR` or reactivation on standby/primary).*
+
+#### Step 5: Rollback / Escalation Boundary
+- Capture pre-change `GET DB CFG FOR LABDB SHOW DETAIL` before altering `HADR_SYNCMODE`, `PEER_WAIT_LIMIT`, or `HADR_SPOOL_LIMIT`.
+- **Rollback:** Re-apply the prior `HADR_SYNCMODE` / `HADR_SPOOL_LIMIT` values and cycle HADR (`STOP HADR` -> `START HADR`) if primary commit latency degrades after switching to `SYNC`.
+- **Escalation Boundary:** If `HADR_STATE` stays stuck in `REMOTE_CATCHUP_PENDING` or `DISCONNECTED` after a mode change, or if `STANDBY_SPOOL_PERCENT` nears `90%`, stop tuning and escalate to network/storage teams before Standby `/db2log` fills.
 
 ---
 
@@ -244,6 +249,15 @@ db2 "SELECT HADR_ROLE, HADR_STATE, HADR_SYNCMODE, HADR_LOG_GAP FROM TABLE(MON_GE
 
 **Expected Result:** Command outputs clearly distinguish configured HADR DB CFG parameters and runtime HADR state.
 
+#### Safe Failure Drill:
+- Run `MON_GET_HADR(-2)` on a standalone (non-HADR) database or on a Standby where `DB2_HADR_ROS=OFF`: SQL monitoring returns zero rows (non-HADR) or rejects the Standby connection (`SQL1776N`), whereas `db2pd -db LABDB -hadr` executes latch-free without requiring SQL connectivity.
+
+#### Cleanup / Reset:
+- Read-only inspection lab; no HADR parameters or registry variables were modified. Run `db2 "TERMINATE"` to release the local CLP backend process if needed.
+
+#### Explanation:
+- `db2pd -hadr` reads shared memory directly on both Primary and Standby without needing `DB2_HADR_ROS=ON`, while `MON_GET_HADR(-2)` provides structured SQL metrics for sync mode, `LOG_GAP`, and `STANDBY_SPOOL_PERCENT` monitoring.
+
 ---
 
 ## 9. Check Understanding
@@ -275,5 +289,5 @@ db2 "SELECT HADR_ROLE, HADR_STATE, HADR_SYNCMODE, HADR_LOG_GAP FROM TABLE(MON_GE
 - [G-04: HADR Delay, Transport vs Replay Diagnosis](G-04-hadr-delay-transport-replay-diagnosis.md)
 
 ### Authoritative References:
-- [IBM Documentation: HADR synchronization modes and states](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: MON_GET_HADR table function](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: High availability and disaster recovery (HADR)](https://www.ibm.com/docs/en/db2/12.1?topic=hadr-high-availability-disaster-recovery)
+- [IBM Documentation: MON_GET_HADR table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-hadr-table-function-returns-high-availability-disaster-recovery-monitoring-information)

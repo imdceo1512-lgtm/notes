@@ -153,18 +153,19 @@ db2 "SELECT APPLICATION_HANDLE, WORKLOAD_NAME, SERVICE_SUPERCLASS_NAME \
 db2 "SELECT BP_NAME, POOL_DRTY_PG_STEAL_CLNS FROM TABLE(MON_GET_BUFFERPOOL('', -2))"
 ```
 
-#### Step 5: Automatic Maintenance Policy (`AUTO_MAINT` / `AUTO_REORG` / `AUTO_RUNSTATS`) & Rollback Boundary
+#### Step 5: Automatic Maintenance Policy (`AUTO_MAINT` / `AUTO_REORG` / `AUTO_RUNSTATS`) & Rollback / Escalation Boundary
 Db2 12.1 includes built-in **Automatic Maintenance** governed by `DB CFG` hierarchy:
 - `AUTO_MAINT` (master switch) -> `AUTO_TBL_MAINT` -> `AUTO_RUNSTATS` (recommended `ON` with `RUNSTATS ... SET PROFILE`!) and `AUTO_REORG` (use cautiously on 24/7 VLDBs—always bound inside an explicit offline/low-traffic maintenance window via `SYSPROC.AUTOMAINT_SET_POLICY`!), plus `AUTO_DB_BACKUP` (usually replaced by enterprise backup scheduler).
 ```bash
 # Inspect automatic maintenance flags in DB CFG:
 db2 "GET DB CFG FOR LABDB" | grep -iE "AUTO_MAINT|AUTO_TBL_MAINT|AUTO_RUNSTATS|AUTO_REORG|AUTO_DB_BACKUP"
 ```
-If a WLM threshold impacts legitimate business traffic unexpectedly:
+If a WLM threshold impacts legitimate business traffic unexpectedly, disable it immediately (and drop test WLM objects in reverse dependency order if rolling back completely):
 ```bash
 db2 "ALTER THRESHOLD th_runaway DISABLE"
 db2 "ALTER THRESHOLD th_batch_conc DISABLE"
 ```
+- **Escalation Boundary:** If disabling thresholds does not relieve CPU/I/O contention or `POOL_DRTY_PG_STEAL_CLNS` continues climbing alongside high disk `await`, escalate to storage/application teams rather than lowering `CHNGPGS_THRESH` aggressively.
 
 ---
 
@@ -269,6 +270,15 @@ db2 "CONNECT RESET"
 
 **Expected Result:** WLM objects create in valid hierarchy, inspect cleanly in `SYSCAT`, and disable/drop in reverse dependency order.
 
+#### Safe Failure Drill:
+- Before Step 5 cleanup, attempt `db2 "DROP SERVICE CLASS sc_lab_test"` while `wl_lab_test` and `th_lab_time` are still enabled and dependent on it—confirming Db2 enforces dependency integrity and requires disabling/dropping thresholds and workloads before dropping the service class.
+
+#### Cleanup / Reset:
+- Disable and drop `th_lab_time`, `wl_lab_test`, and `sc_lab_test` in exact reverse dependency order (Step 5 above), verify `SYSCAT.WORKLOADS`/`SYSCAT.THRESHOLDS` show only baseline objects, and run `db2 "CONNECT RESET"`.
+
+#### Explanation:
+- Placing custom workloads `POSITION BEFORE SYSDEFAULTUSERWORKLOAD` prevents the catch-all default workload from intercepting batch sessions, and reverse-order `DISABLE` -> `DROP` safely removes WLM controls without leaving orphan rules.
+
 ---
 
 ## 9. Check Understanding
@@ -300,5 +310,5 @@ db2 "CONNECT RESET"
 - [H-06: Bufferpools, Sort, Package Cache, and Memory Pressure](H-06-bufferpools-sort-pckcache-memory-pressure.md)
 
 ### Authoritative References:
-- [IBM Documentation: Db2 workload management (WLM) overview](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Page cleaners (NUM_IOCLEANERS) and prefetchers (NUM_IOSERVERS)](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Adaptive Workload Manager](https://www.ibm.com/docs/en/db2/12.1?topic=manager-adaptive-workload)
+- [IBM Documentation: CREATE SERVICE CLASS statement](https://www.ibm.com/docs/en/db2/12.1?topic=statements-create-service-class-statement)

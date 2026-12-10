@@ -141,11 +141,12 @@ db2 "SELECT MONITOR_TIME, RECVQ, END2END_LATENCY, APPLY_LATENCY, ROWS_APPLIED \
 db2 "SELECT EXCEPTION_TIME, SUBNAME, SQLCODE, SQLSTATE, REASON FROM ASN.IBMQREP_EXCEPTIONS FETCH FIRST 10 ROWS ONLY"
 ```
 
-#### Step 4: Graceful Stop Boundary
+#### Step 4: Rollback / Escalation Boundary (Graceful Stop Only)
 ```bash
 asnqccmd capture_server=SRCDB capture_schema=ASN stop
 asnqacmd apply_server=TGTDB apply_schema=ASN stop
 ```
+- **Escalation Boundary:** Never issue `startmode=cold` or `CLEAR QLOCAL` to resolve queue backlogs—both discard replication state and force full target table reloads. If `asnqcap` stops due to `MQRC_Q_FULL` and source archive logs back to Capture's restart LSN risk pruning, stop log deletion and escalate immediately.
 
 ---
 
@@ -243,6 +244,15 @@ rm -f /tmp/qrep_sample.asnclp
 
 **Expected Result:** Clear separation of Q Rep (`asnclp`/`asnqcap`), SQL Rep (`CD`/`IBMSNAP_*`), and CDC (`dm*`) tracks.
 
+#### Safe Failure Drill:
+- Review `/tmp/qrep_sample.asnclp` before removal and verify what happens if `REPLQMAP` (`QMAP_LAB_TO_TGT`) does not exist: `asnclp` rejects `CREATE QSUB` cleanly without creating partial subscription entries in `IBMQREP_SUBS`, underscoring why queue maps and MQ objects must be validated in Step 1 first.
+
+#### Cleanup / Reset:
+- Temporary file `/tmp/qrep_sample.asnclp` is removed via `rm -f /tmp/qrep_sample.asnclp`; no MQ queues, Capture/Apply daemons, or `IBMQREP_*` tables were created.
+
+#### Explanation:
+- Authoring a minimal `asnclp` script reinforces that Q Replication relies on IBM MQ queue maps (`REPLQMAP`) and `asnqcap`/`asnqapp`, keeping it cleanly separated from SQL Replication (`CD` tables) and InfoSphere CDC (`dm*` agents).
+
 ---
 
 ## 9. Check Understanding
@@ -275,5 +285,5 @@ rm -f /tmp/qrep_sample.asnclp
 - [I-04: Cross-Platform Migration and Logical Data Movement](../09-change-upgrades-migration-architecture/I-04-cross-platform-migration-endianness-reconciliation.md)
 
 ### Authoritative References:
-- [IBM Documentation: Q Replication and SQL Replication administration](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Q Replication](https://www.ibm.com/docs/en/db2/12.1?topic=replication-q)
 - [IBM Documentation: InfoSphere Data Replication Change Data Capture (CDC)](https://www.ibm.com/docs/en/idr)

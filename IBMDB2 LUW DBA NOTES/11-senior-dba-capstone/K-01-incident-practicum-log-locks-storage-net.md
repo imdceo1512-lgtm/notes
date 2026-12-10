@@ -77,7 +77,15 @@ flowchart TD
 *Identity:* `db2inst1` (+ `root` for OS storage/network checks)  
 *Required Authority:* `SYSADM` / `SYSMON` + OS read access
 
-#### Step 1: Immediate Evidence Freeze (First 30 Seconds)
+#### Step 1: Precheck Access, Scratch Space, and Non-Destructive Stance
+```bash
+id
+df -h /tmp
+db2 get instance
+# Rule: Freeze evidence BEFORE running FORCE APPLICATION or altering instance state!
+```
+
+#### Step 2: Immediate Evidence Freeze (First 30 Seconds)
 ```bash
 INC="/tmp/p1_$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "${INC}"
@@ -89,7 +97,7 @@ df -hT > "${INC}/04_df.txt" 2>&1
 db2diag -H 30m -level "Severe,Error" > "${INC}/05_diag.txt" 2>&1
 ```
 
-#### Step 2: Run 4-Track Diagnostic Queries (If SQL Engine Responsive)
+#### Step 3: Run 4-Track Diagnostic Queries (If SQL Engine Responsive)
 ```bash
 db2 "CONNECT TO LABDB"
 # Track B (Logs):
@@ -101,13 +109,19 @@ db2 "SELECT TBSP_NAME, TBSP_STATE, TBSP_UTILIZATION_PERCENT FROM TABLE(MON_GET_T
 db2 "CONNECT RESET"
 ```
 
-#### Step 3: Expected Result & Postcheck Verification
+#### Step 4: Expected Result & Postcheck Verification
 - Diagnostic bundle identifies exact culprit (e.g., `APPLID_HOLDING_OLDEST_XACT`, Root Lock Holder, `100%` mount, or `SQL30082N` PAM error).
 - After applying targeted fix, verify:
   1. `TOTAL_LOG_AVAILABLE` recovers (`> 50%`).
   2. `MON_GET_LOCKWAITS` returns `0` rows (`CLP rc=1`).
   3. `df -hT` shows `< 85%` across `/db2data`, `/db2log`, `/db2arch`.
   4. Client remote `CONNECT` + smoke `SELECT`/`INSERT` succeeds.
+
+#### Step 5: Rollback / Escalation Boundary
+- **Read-only freeze boundary:** Steps 1–3 modify zero database objects or connections. If `CONNECT TO LABDB` hangs, abort the SQL step (`Ctrl-C` + `db2 terminate`) and rely on `db2pd` + `db2fodc -hang`.
+- **Before any mitigation:** Never run `db2stop force` during `SQL0964C` or active rollback; check `UOW_LOG_SPACE_USED` before running `FORCE APPLICATION (<handle>)`.
+- **Escalation boundary:** Escalate immediately to Storage/Linux SA if `/db2data` or `/db2arch` is `100%` full or `multipath -ll` shows failed paths, or to Network/IAM if `ss`/`nc`/`/var/log/secure` shows firewall drops or PAM lockouts.
+- Remove `${INC}` only after copying evidence to your incident ticket/RCA folder.
 
 ---
 
@@ -192,12 +206,30 @@ db2diag -H 1h -level "Severe,Error" > "${INC}/05_diag.txt"
 T1=$(date -u +%s)
 echo "P1 Freeze completed in $((T1 - T0)) seconds. Files:"
 ls -lh "${INC}"
-
-# 2. Cleanup
-rm -rf "${INC}"
 ```
 
 **Expected Result:** Complete P1 diagnostic bundle captures in `< 10` seconds without affecting live sessions.
+
+#### Safe Failure Drill:
+Verify that a failing sub-check (e.g., querying `db2pd` for a non-existent database `MISSING_DB`) or an empty `MON_GET_LOCKWAITS` result (`CLP rc=1`) does not abort your evidence freeze script:
+```bash
+rc=0; db2pd -db MISSING_DB -logs > "${INC}/06_missing_db.txt" 2>&1 || rc=$?
+echo "Non-existent DB check returned rc=${rc} (bundle preserved)"
+db2 "CONNECT TO LABDB" >/dev/null
+rc=0; db2 -x "SELECT HLD_APPLICATION_HANDLE FROM TABLE(MON_GET_LOCKWAITS(NULL, -2))" || rc=$?
+echo "MON_GET_LOCKWAITS rc=${rc} (1 = healthy 0 lock waits)"
+db2 "CONNECT RESET" >/dev/null
+```
+
+#### Cleanup / Reset:
+```bash
+rm -rf "${INC}"
+db2 terminate >/dev/null 2>&1 || true
+```
+*(Read-only incident drill; no database tables, parameters, or application sessions were altered.)*
+
+#### Explanation:
+Capturing `db2pd`, `vmstat`, `df`, `ss`, and `db2diag` into a timestamped directory before intervening preserves volatile shared-memory state. Handling non-zero return codes gracefully ensures missing/inactive databases or empty `MON_GET_LOCKWAITS` (`rc=1`) results never abort evidence collection mid-incident.
 
 ---
 
@@ -229,4 +261,7 @@ rm -rf "${INC}"
 - [H-05: Locks, Deadlocks, Isolation, and Concurrency](../08-performance-concurrency-maintenance/H-05-locks-deadlocks-isolation-concurrency.md)
 
 ### Authoritative References:
-- [IBM Documentation: Db2 problem determination and MustGather](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2pd - Monitor and troubleshoot database command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)
+- [IBM Documentation: db2diag - Logs analysis tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2diag-logs-analysis-tool)
+- [IBM Documentation: db2fodc - First occurrence data capture command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2fodc-first-occurrence-data-capture)
+- [IBM Documentation: MON_GET_LOCKWAITS / LOCKWAITS administrative view](https://www.ibm.com/docs/en/db2/12.1?topic=views-lockwaits)

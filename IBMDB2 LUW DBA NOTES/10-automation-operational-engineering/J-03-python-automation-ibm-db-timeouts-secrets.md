@@ -194,6 +194,13 @@ def run_bounded_cli(cmd: list[str], timeout_sec: int = 20) -> tuple[int, str, st
 - `collect_tablespaces` outputs clean JSON with typed numbers and zero SQL injection risk.
 - Any timeout kills the entire subprocess group cleanly and returns structured error code `124`.
 
+#### Step 4: Rollback / Escalation Boundary
+```bash
+rm -f /tmp/tbsp_metrics.py
+unset DB2_HOST DB2_PORT DB2_NAME DB2_USER DB2_PWD
+```
+- **Escalation boundary:** Read-only collector; if authentication fails (`SQL30082N`), do **not** loop-retry (to avoid PAM account lockout)—verify secret rotation in the vault/`EnvironmentFile` and escalate to IAM/DBA.
+
 ---
 
 ## 6. Worked Example
@@ -292,6 +299,29 @@ EOF
 
 **Expected Result:** Prints `rc: 0` for `echo` and `rc: 124` within 1 second for `sleep 10`, with zero lingering child processes.
 
+#### Safe Failure Drill:
+Verify credential-redacted error handling when a required secret environment variable (`DB2_PWD`) is missing, and confirm zero lingering child processes after `TimeoutExpired`:
+```bash
+python3 - << 'EOF'
+import json, os, sys
+try:
+    _ = os.environ["DB2_MISSING_SECRET_DRILL"]
+except KeyError as exc:
+    print(json.dumps({"status": "config_error", "missing_env": str(exc)}))
+EOF
+ps -ef | grep "[s]leep 10" || echo "Confirmed: zero lingering sleep child processes"
+```
+
+#### Cleanup / Reset:
+```bash
+rm -f /tmp/tbsp_metrics.py
+unset DB2_HOST DB2_PORT DB2_NAME DB2_USER DB2_PWD 2>/dev/null || true
+```
+*(In-memory Python lab; no database objects or files persist.)*
+
+#### Explanation:
+Running subprocesses with `shell=False` and `start_new_session=True` allows `os.killpg(proc.pid, signal.SIGKILL)` to terminate the entire child process group on `TimeoutExpired`, preventing orphan processes. Failing fast on missing environment secrets with redacted JSON avoids leaking DSNs or credentials into logs.
+
 ---
 
 ## 9. Check Understanding
@@ -322,4 +352,6 @@ EOF
 
 ### Authoritative References:
 - [GitHub / IBM: python-ibmdb (`ibm_db` and `ibm_db_dbi`) documentation](https://github.com/ibmdb/python-ibmdb)
+- [PyPI: ibm-db Python driver](https://pypi.org/project/ibm-db/)
 - [Python 3 Documentation: `subprocess` management](https://docs.python.org/3/library/subprocess.html)
+- [IBM Documentation: db2pd - Monitor and troubleshoot database command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)

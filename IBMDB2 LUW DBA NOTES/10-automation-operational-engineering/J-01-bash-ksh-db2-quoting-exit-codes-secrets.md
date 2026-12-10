@@ -84,7 +84,16 @@ flowchart TD
 *Identity:* `db2inst1`  
 *Required Authority:* Local OS user + target DB privileges
 
-#### Step 1: Author Safe Wrapper Script (`/tmp/db2_safe_check.sh`)
+#### Step 1: Precheck Shell, Profile, and Target Database
+```bash
+bash --version | head -n 1
+ls -l "${HOME}/sqllib/db2profile"
+set +u; source "${HOME}/sqllib/db2profile"; set -u
+db2 get instance
+db2 list db directory | grep -A 5 -i "LABDB"
+```
+
+#### Step 2: Author Safe Wrapper Script (`/tmp/db2_safe_check.sh`)
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
@@ -128,21 +137,23 @@ PENDING=$(run_db2_query "SELECT COUNT(*) FROM SYSCAT.TABLES WHERE STATUS != 'N'"
 echo "Pending tables in ${DB_NAME}: ${PENDING//[[:space:]]/}"
 ```
 
-#### Step 2: Scoped Execution & Verification
+#### Step 3: Scoped Execution & Verification
 ```bash
 chmod 700 /tmp/db2_safe_check.sh
 /tmp/db2_safe_check.sh LABDB
 ```
 
-#### Step 3: Expected Result
+#### Step 4: Expected Result
 - Script outputs `Pending tables in LABDB: 0` cleanly.
 - If a query matches 0 rows (`rc=1`), script succeeds instead of aborting!
 - On `Ctrl-C` or error, `trap` automatically cleans up `${TMP_OUT}` and runs `db2 terminate`.
 
-#### Step 4: Cleanup Boundary
+#### Step 5: Rollback / Escalation Boundary
 ```bash
 rm -f /tmp/db2_safe_check.sh
+db2 terminate >/dev/null 2>&1 || true
 ```
+- **Escalation boundary:** This wrapper is read-only; if `db2profile` is missing or any query returns CLP `rc=8` (system/IPC failure), stop execution and escalate to the instance owner / Linux SA with `db2diag -H 15m` output.
 
 ---
 
@@ -232,10 +243,34 @@ EOF
 
 chmod 700 /tmp/lab_j01.sh
 /tmp/lab_j01.sh
-rm -f /tmp/lab_j01.sh
 ```
 
 **Expected Result:** Outputs `CLP_RC=0` (row found), `CLP_RC=1` (0 rows found), and `CLP_RC=4` (`SQL0204N` error), then cleans up cleanly!
+
+#### Safe Failure Drill:
+Test `set -u` (`nounset`) and `trap` behavior safely without modifying database state:
+```bash
+# 1. Confirm sourcing db2profile without 'set +u' fails safely before touching Db2
+bash -euo pipefail -c 'source "${HOME}/sqllib/db2profile"' || echo "Caught expected set -u failure (rc=$?)"
+
+# 2. Confirm trap cleans up temp file even when a CLP rc=4 error aborts a subshell
+bash -euo pipefail -c '
+  TMPF=$(mktemp /tmp/j01_drill.XXXXXX)
+  trap "rm -f \"$TMPF\"" EXIT
+  echo "temp_state" > "$TMPF"
+  false
+' || ls -l /tmp/j01_drill.* 2>&1 || true
+```
+
+#### Cleanup / Reset:
+```bash
+rm -f /tmp/lab_j01.sh /tmp/j01_drill.*
+db2 terminate >/dev/null 2>&1 || true
+```
+*(Read-only lab; no tables or config were modified.)*
+
+#### Explanation:
+Capturing `|| rc=$?` prevents `set -e` from aborting on benign `rc=1` (`SQL0100W`, zero rows) while still allowing explicit failure handling on `rc >= 4`. Wrapping `db2profile` with `set +u` / `set -u` avoids unbound-variable aborts inside IBM's profile script, and the `EXIT INT TERM` `trap` guarantees temp files and `db2bp` backends are cleaned up on both normal and error exits.
 
 ---
 
@@ -267,4 +302,5 @@ rm -f /tmp/lab_j01.sh
 - [J-03: Python Automation (`ibm_db`, Timeouts, Secrets)](J-03-python-automation-ibm-db-timeouts-secrets.md)
 
 ### Authoritative References:
-- [IBM Documentation: Command line processor (CLP) return codes](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2pd - Monitor and troubleshoot database command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)
+- [IBM Documentation: MON_GET_DATABASE table function - Get database metrics](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)

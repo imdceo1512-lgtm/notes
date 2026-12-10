@@ -258,6 +258,8 @@ sudo userdel -r lab_auth_test
 
 **Expected Result:** Active user authenticates and resolves groups; locked OS account immediately triggers `SQL30082N`.
 
+**Explanation:** Locking `lab_auth_test` via `usermod -L` simulates an expired or locked OS/PAM account without modifying Db2 configuration; `db2ckpw` / PAM rejects the credential handshake at Layer 3 (`SQL30082N`) even when the password string is valid.
+
 ---
 
 ## 9. Check Understanding
@@ -289,5 +291,6 @@ sudo userdel -r lab_auth_test
 - [D-06: Layer-by-Layer Security and Connectivity Diagnosis](D-06-layered-security-connectivity-diagnosis.md)
 
 ### Authoritative References:
-- [IBM Documentation: Security model and authentication](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: SQL30082N reason codes](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: authentication — Authentication type configuration parameter](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-authentication-type-configuration-parameter)
+- [IBM Documentation: Authorization, privileges, and object ownership](https://www.ibm.com/docs/en/db2/12.1?topic=ownership-authorization-privileges-object)
+- [IBM Documentation: db2diag — db2diag logs analysis tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2diag-logs-analysis-tool)

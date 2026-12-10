@@ -215,12 +215,43 @@ chmod 700 /tmp/lab_j05_health.sh
 
 # 2. Test under stripped cron/systemd-like environment!
 env -i HOME="${HOME}" PATH="/usr/bin:/bin" /tmp/lab_j05_health.sh
-
-# 3. Cleanup
-rm -f /tmp/lab_j05_health.sh
 ```
 
 **Expected Result:** Script runs cleanly inside `env -i` with minimal `PATH` because `db2profile` is sourced explicitly.
+
+#### Safe Failure Drill:
+1. Reproduce the classic `cron`/`systemd` missing-profile failure (`rc=127`) without touching production timers:
+   ```bash
+   env -i HOME="${HOME}" PATH="/usr/bin:/bin" bash -c 'db2 get instance' || echo "Reproduced missing env failure (rc=$?)"
+   ```
+2. Verify stateful alert deduplication logic (fires once after 2 consecutive breaches, suppresses duplicate 3rd breach):
+   ```bash
+   python3 - << 'EOF'
+state = {"breaches": 0, "status": "OK"}
+for sample in [88, 90, 91, 70]:
+    if sample > 85:
+        state["breaches"] += 1
+        if state["breaches"] >= 2 and state["status"] == "OK":
+            state["status"] = "FIRING"
+            print(f"sample={sample}: EMIT FIRING ALERT")
+        else:
+            print(f"sample={sample}: SUPPRESS (breaches={state['breaches']}, status={state['status']})")
+    else:
+        if state["status"] == "FIRING":
+            print(f"sample={sample}: EMIT RESOLVED ALERT")
+        state = {"breaches": 0, "status": "OK"}
+EOF
+   ```
+
+#### Cleanup / Reset:
+```bash
+rm -f /tmp/lab_j05_health.sh
+db2 terminate >/dev/null 2>&1 || true
+```
+*(No persistent `systemd` units or `/etc/db2_ops` files were modified in this lab.)*
+
+#### Explanation:
+`env -i HOME=... PATH=/usr/bin:/bin` replicates the bare non-interactive environment used by `cron` and `systemd`, proving that explicit `db2profile` sourcing is required. Tracking `breaches` and `status` (`OK -> FIRING -> RESOLVED`) eliminates alert storms while preserving hysteresis.
 
 ---
 
@@ -251,4 +282,6 @@ rm -f /tmp/lab_j05_health.sh
 - [J-01: Bash/ksh for Db2: Quoting, Exit Codes, and Secrets](J-01-bash-ksh-db2-quoting-exit-codes-secrets.md)
 
 ### Authoritative References:
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)
+- [freedesktop.org: `systemd.exec` manual (`EnvironmentFile`, `LimitNOFILE`, `User`/`Group`)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)
 - [freedesktop.org: `systemd.timer` and `systemd.service` manuals](https://www.freedesktop.org/software/systemd/man/)

@@ -253,12 +253,18 @@ db2 "SELECT APPLICATION_HANDLE, APPLICATION_NAME, SESSION_AUTH_ID FROM TABLE(MON
 # 5. Extract active EDU details for the connection
 db2pd -agents
 
-# 6. Disconnect session and verify agent returns to pool
+# 6. Safe Failure Drill: Simulate an uninitialized DB2INSTANCE environment in a subshell
+(unset DB2INSTANCE; db2 list database directory) || echo "Observed expected SQL1031N/missing instance context"
+
+# 7. Cleanup / Reset: Read-only inspection; disconnect CLP backend and confirm active instance
 db2 terminate
 db2pd -agents
+db2 get instance
 ```
 
-**Expected Result:** The connection is mapped to an `AppHandle` and `db2agent` EDU; issuing `terminate` releases the agent back to the pool.
+**Expected Result:** The live connection maps to an `AppHandle` and `db2agent` EDU; the subshell drill fails cleanly without disturbing the main shell; `terminate` returns the agent to the pool.
+
+**Explanation:** Tracing `APPLICATION_HANDLE` from `MON_GET_CONNECTION` into `db2pd -agents` connects SQL-level sessions to engine threads, while the subshell drill shows why missing `db2profile` / `DB2INSTANCE` breaks directory lookup (`SQL1031N`).
 
 ---
 
@@ -292,5 +298,6 @@ db2pd -agents
 - [E-04: Connections, Applications, and Long-Running Work](../05-monitoring-diagnostics/E-04-connections-applications-uow-long-running.md)
 
 ### Authoritative References:
-- [IBM Documentation: Db2 process and thread model](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Client connection processing and agent dispatching](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2start — Start Db2 command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2start-start-command)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)

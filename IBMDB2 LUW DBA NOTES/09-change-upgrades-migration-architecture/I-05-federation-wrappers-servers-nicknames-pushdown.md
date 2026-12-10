@@ -126,9 +126,9 @@ db2 "CREATE SERVER srv_rem TYPE DB2/UDB VERSION '12.1' WRAPPER DRDA \
      OPTIONS (DBNAME 'REMDB', HOST '192.0.2.20', PORT '50000', \
               PUSHDOWN 'Y', COLLATING_SEQUENCE 'Y', DB2_MAXIMAL_PUSHDOWN 'Y')"
 
-# 3. Create User Mapping (Supply credentials securely; never commit real passwords!)
+# 3. Create User Mapping (Source FED_REMOTE_PWD securely from vault/prompt; never hardcode secrets!)
 db2 "CREATE USER MAPPING FOR db2inst1 SERVER srv_rem \
-     OPTIONS (REMOTE_AUTHID 'fed_ro', REMOTE_PASSWORD '<vault_secret>')"
+     OPTIONS (REMOTE_AUTHID 'fed_ro', REMOTE_PASSWORD '${FED_REMOTE_PWD}')"
 
 # 4. Create Nickname for remote table APP.ORDERS
 db2 "CREATE NICKNAME app.rem_orders FOR srv_rem.app.orders"
@@ -152,13 +152,14 @@ db2exfmt -d LABDB -1 -o /tmp/fed_plan.txt
 grep -A 25 -E "SHIP|Remote Statement" /tmp/fed_plan.txt
 ```
 
-#### Step 5: Reverse-Order Cleanup Boundary
+#### Step 5: Rollback / Escalation & Reverse-Order Cleanup Boundary
 ```bash
 db2 "DROP NICKNAME app.rem_orders"
 db2 "DROP USER MAPPING FOR db2inst1 SERVER srv_rem"
 db2 "DROP SERVER srv_rem"
 db2 "DROP WRAPPER DRDA"
 ```
+- **Escalation Boundary:** If `db2exfmt` shows `FILTER` or `HSJOIN` *above* `SHIP` (pulling millions of unfiltered rows over the network), disable/hold the federated query path immediately rather than saturating WAN bandwidth, and escalate to tune `SERVER OPTIONS`, rewrite predicates without local UDFs, or switch to `LOAD FROM CURSOR` / Q Replication (`G-05`).
 
 ---
 
@@ -255,6 +256,15 @@ db2 "CONNECT RESET"
 
 **Expected Result:** Federation catalog views (`SYSCAT.WRAPPERS`, `SERVERS`, `NICKNAMES`) and `FEDERATED` DBM setting are verified cleanly.
 
+#### Safe Failure Drill:
+- Check `FEDERATED` in `DBM CFG`: if `FEDERATED = NO`, any `CREATE WRAPPER` statement safely fails until `UPDATE DBM CFG USING FEDERATED YES` + `db2stop`/`db2start` is performed; likewise, Db2 enforces reverse-order dependencies (`DROP SERVER` fails while dependent `USER MAPPING` or `NICKNAME` objects still exist).
+
+#### Cleanup / Reset:
+- Read-only catalog audit lab (`db2 "CONNECT RESET"`). If you uncommented and tested `CREATE WRAPPER DRDA`, drop it cleanly (`db2 "DROP WRAPPER DRDA"`) before disconnecting; unset `FED_REMOTE_PWD` if exported (`unset FED_REMOTE_PWD`).
+
+#### Explanation:
+- Inspecting `FEDERATED` readiness and `SYSCAT` federation catalogs confirms the 4-tier dependency chain (`WRAPPER -> SERVER -> USER MAPPING -> NICKNAME`), while `db2exfmt` `SHIP` + `RMTQTXT` inspection prevents unpushed full-table network transfers.
+
 ---
 
 ## 9. Check Understanding
@@ -285,5 +295,5 @@ db2 "CONNECT RESET"
 - [I-04: Cross-Platform Migration and Logical Data Movement](I-04-cross-platform-migration-endianness-reconciliation.md)
 
 ### Authoritative References:
-- [IBM Documentation: Federation overview and DRDA wrapper configuration](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Query pushdown analysis in EXPLAIN](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Federated systems](https://www.ibm.com/docs/en/db2/12.1?topic=systems-federated)
+- [IBM Documentation: db2exfmt — Explain table format command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2exfmt-explain-table-format-command)

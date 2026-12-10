@@ -151,6 +151,10 @@ db2advis -d LABDB -i /tmp/workload.sql -m I -o /tmp/advis_recommend.sql
 db2batch -d LABDB -f /tmp/workload.sql -r /tmp/bench_before.txt -o p 2
 ```
 
+#### Step 6: Rollback / Escalation Boundary
+- **Rollback:** If the newly created index `app.ix_ord_cust_dt_inc` degrades batch `INSERT`/`LOAD` throughput or fails to improve the target plan, drop it online (`db2 "DROP INDEX app.ix_ord_cust_dt_inc"`) and verify `MON_GET_PKG_CACHE_STMT`.
+- **Escalation Boundary:** Never drop `UNIQUERULE IN ('P', 'U')` constraint-backing indexes, and escalate before retiring any legacy non-unique index unless `SYSCAT.INDEXES.LASTUSED` and `MON_GET_INDEX` confirm zero scans across a full month-end business cycle.
+
 ---
 
 ## 6. Worked Example
@@ -248,6 +252,15 @@ rm -f /tmp/plan_before.txt /tmp/plan_after.txt
 
 **Expected Result:** `plan_before.txt` shows `TBSCAN`; `plan_after.txt` shows `IXSCAN` with zero `FETCH` and sharply lower cost.
 
+#### Safe Failure Drill:
+- Before running `DROP TABLE app.ix_lab`, explain a non-sargable predicate against the indexed table (`SET CURRENT EXPLAIN MODE = EXPLAIN`, `SELECT SUM(amt) FROM app.ix_lab WHERE cust_id = 10 AND YEAR(dt) = 2026`, `SET CURRENT EXPLAIN MODE = NO`) and inspect `db2exfmt`: wrapping `dt` in `YEAR()` disables index range bracketing on `dt`, demonstrating why sargable predicates matter as much as index design.
+
+#### Cleanup / Reset:
+- Ensure `SET CURRENT EXPLAIN MODE = NO`, drop the lab table (`db2 "DROP TABLE app.ix_lab"`), run `db2 "CONNECT RESET"`, and delete temporary files (`rm -f /tmp/plan_before.txt /tmp/plan_after.txt`).
+
+#### Explanation:
+- Creating `(cust_id, dt) INCLUDE (amt)` matches equality first (`cust_id`), range second (`dt`), and satisfies `SUM(amt)` directly from index leaf pages (`IXSCAN` without `FETCH`), cutting I/O dramatically.
+
 ---
 
 ## 9. Check Understanding
@@ -277,5 +290,5 @@ rm -f /tmp/plan_before.txt /tmp/plan_after.txt
 - [H-03: Statistics, Cardinality, Skew, and Optimizer Rebind](H-03-statistics-cardinality-skew-reopt-rebind.md)
 
 ### Authoritative References:
-- [IBM Documentation: Index design and performance guidelines](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: MON_GET_INDEX table function](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2advis — Db2 Design Advisor](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2advis-db2-design-advisor)
+- [IBM Documentation: db2exfmt — Explain table format command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2exfmt-explain-table-format-command)

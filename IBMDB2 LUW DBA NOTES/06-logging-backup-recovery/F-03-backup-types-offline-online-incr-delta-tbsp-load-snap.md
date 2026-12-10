@@ -84,10 +84,16 @@ flowchart TD
 
 ## 5. Do the Work
 
-### Branch 1: Offline Full & Online Full (`INCLUDE LOGS` vs `EXCLUDE LOGS`)
-*Target:* Db2 CLP  
+### Precheck: Verify Archive Logging, `TRACKMOD`, and Target Space
+*Target:* Linux Shell & Db2 CLP  
 *Identity:* `db2inst1`  
 *Required Authority:* `SYSADM`, `SYSCTRL`, or `SYSMAINT`
+```bash
+db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -iE "LOGARCHMETH1|TRACKMOD|BACKUP_PENDING"
+df -h /db2bkp
+```
+
+### Branch 1: Offline Full & Online Full (`INCLUDE LOGS` vs `EXCLUDE LOGS`)
 
 ```bash
 # 1a. Offline Full Backup (Database must be deactivated / zero connections)
@@ -143,6 +149,11 @@ db2 "CONNECT RESET"
 # 3d. Vendor Media Backup (e.g. IBM Storage Protect / NetBackup / Rubrik shared library)
 db2 "BACKUP DATABASE LABDB ONLINE LOAD /usr/tivoli/tsm/tdp_db2/libtdpdb264.so OPEN 4 SESSIONS OPTIONS '@tsm.opt' INCLUDE LOGS"
 ```
+
+#### Rollback / Recovery Boundary
+- **SAN Snapshot Failure (`SET WRITE SUSPEND`):** If the storage snapshot command fails or aborts after `SET WRITE SUSPEND FOR DATABASE`, **immediately** run `db2 "SET WRITE RESUME FOR DATABASE"` (ideally via a shell `trap ... EXIT`) so client writes do not stay frozen indefinitely.
+- **Aborted Backup Image:** If an online, incremental, or tablespace backup fails mid-flight (e.g., disk full), delete the incomplete `.001` file from `/db2bkp`—never attempt to restore a partial backup image—and verify `TRACKMOD` / `LOGARCHMETH1` before retrying.
+- **Parameter Revert:** If `TRACKMOD YES` must be reverted in a test environment, run `UPDATE DB CFG FOR LABDB USING TRACKMOD NO` followed by `DEACTIVATE`/`ACTIVATE`.
 
 ---
 
@@ -237,36 +248,50 @@ Backup successful. The timestamp for this backup image is : 20261210140000
 
 #### Step-by-Step Procedure:
 ```bash
-# 1. Verify archive logging and enable TRACKMOD YES
+# 1. Safe Failure Drill (if TRACKMOD is currently NO): Attempt incremental backup to observe SQL2426N
+db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -i TRACKMOD
+# If TRACKMOD = NO, running the next command cleanly fails with SQL2426N:
+# db2 "BACKUP DATABASE LABDB ONLINE INCREMENTAL TO /tmp/lab_bkp"
+
+# 2. Verify archive logging and enable TRACKMOD YES
 db2 "UPDATE DB CFG FOR LABDB USING TRACKMOD YES"
 db2 "FORCE APPLICATIONS ALL"
 db2 "DEACTIVATE DATABASE LABDB"
 db2 "ACTIVATE DATABASE LABDB"
 
-# 2. Take Online Full baseline
+# 3. Take Online Full baseline
 db2 "BACKUP DATABASE LABDB ONLINE TO /tmp/lab_bkp COMPRESS INCLUDE LOGS"
 
-# 3. Modify data and run Online Incremental
+# 4. Modify data and run Online Incremental
 db2 "CONNECT TO LABDB"
 db2 "CREATE TABLE app.bkp_test (id INT)"
 db2 "INSERT INTO app.bkp_test VALUES (1)"
 db2 "CONNECT RESET"
 db2 "BACKUP DATABASE LABDB ONLINE INCREMENTAL TO /tmp/lab_bkp COMPRESS INCLUDE LOGS"
 
-# 4. Modify more data and run Online Delta
+# 5. Modify more data and run Online Delta
 db2 "CONNECT TO LABDB"
 db2 "INSERT INTO app.bkp_test VALUES (2)"
 db2 "CONNECT RESET"
 db2 "BACKUP DATABASE LABDB ONLINE INCREMENTAL DELTA TO /tmp/lab_bkp COMPRESS INCLUDE LOGS"
 
-# 5. Run Online Tablespace Backup
+# 6. Run Online Tablespace Backup
 db2 "BACKUP DATABASE LABDB TABLESPACE (USERSPACE1) ONLINE TO /tmp/lab_bkp COMPRESS INCLUDE LOGS"
 
-# 6. Inspect history types (N, I, E, and Obj=P)
+# 7. Inspect history types (N, I, E, and Obj=P)
 db2 "LIST HISTORY BACKUP ALL FOR LABDB"
+
+# 8. Cleanup / Reset
+db2 "CONNECT TO LABDB"
+db2 "DROP TABLE app.bkp_test"
+db2 "CONNECT RESET"
+db2 "TERMINATE"
+# Keep /tmp/lab_bkp images if proceeding directly to Labs F-04..F-09; otherwise remove with: rm -rf /tmp/lab_bkp
 ```
 
 **Expected Result:** Four distinct backup images appear in `/tmp/lab_bkp`, tagged `N` (Online Full), `I` (Incremental), `E` (Delta), and `Obj=P` (Tablespace).
+
+**Explanation:** `TRACKMOD YES` activates page-modification bitmaps after reactivation and a Full baseline backup (`SQL2426N` otherwise), allowing `INCREMENTAL` (`I`) to capture cumulative changes since the last Full and `INCREMENTAL DELTA` (`E`) to capture changes since the last backup of any type.
 
 ---
 
@@ -301,5 +326,5 @@ db2 "LIST HISTORY BACKUP ALL FOR LABDB"
 - [F-08: Tablespace Backup and Recovery (MRT)](F-08-tablespace-backup-recovery-mrt.md)
 
 ### Authoritative References:
-- [IBM Documentation: BACKUP DATABASE command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: SET WRITE command (Suspended I/O)](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: BACKUP DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-backup-database-command)
+- [IBM Documentation: Backing up and restoring Db2 databases](https://www.ibm.com/docs/en/db2/12.1?topic=backup-backing-up-restoring-db2)

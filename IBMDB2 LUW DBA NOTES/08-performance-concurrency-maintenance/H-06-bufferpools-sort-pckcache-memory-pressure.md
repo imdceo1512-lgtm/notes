@@ -140,11 +140,13 @@ db2 "SELECT MEMORY_POOL_TYPE, MEMORY_POOL_USED/1024 AS USED_MB, MEMORY_POOL_HWM/
 tail -n 20 ~/sqllib/db2dump/stmm.log 2>/dev/null || echo "stmm.log not yet created"
 ```
 
-#### Step 4: Rollback Boundary
+#### Step 4: Rollback / Escalation Boundary
 ```bash
 # Drop custom bufferpool only after reassigning any tablespaces back to IBMDEFAULTBP:
 db2 "DROP BUFFERPOOL bp_batch"
+# Revert DB CFG parameters if needed using precheck values from Step 1 (IMMEDIATE)
 ```
+- **Escalation Boundary:** If STMM oscillation or OS paging (`vmstat` `so > 0`) appears after memory changes, verify `INSTANCE_MEMORY` leaves `>= 20%` RAM for Linux and escalate to cap per-database `DATABASE_MEMORY` before OOM-killer risk occurs.
 
 ---
 
@@ -239,6 +241,15 @@ db2 "CONNECT RESET"
 
 **Expected Result:** Memory metrics report cleanly, `bp_lab_iso` allocates online (`IMMEDIATE`) without reactivation, and drops cleanly.
 
+#### Safe Failure Drill:
+- Attempt to drop the system default bufferpool (`db2 "DROP BUFFERPOOL IBMDEFAULTBP"`) and confirm Db2 safely rejects the operation rather than removing default page caching—and verify in `SYSCAT.BUFFERPOOLS` that `IBMDEFAULTBP` remains intact.
+
+#### Cleanup / Reset:
+- Confirm `bp_lab_iso` is dropped (`db2 "DROP BUFFERPOOL bp_lab_iso"`), verify `SYSCAT.BUFFERPOOLS` shows only the original pools, and run `db2 "CONNECT RESET"`.
+
+#### Explanation:
+- Inspecting `MON_GET_BUFFERPOOL`, `MON_GET_DATABASE` (`SORT_OVERFLOWS`, `PKG_CACHE_*`), and `MON_GET_MEMORY_POOL` exposes memory bottlenecks objectively, while `CREATE BUFFERPOOL ... IMMEDIATE` enables online workload isolation without database reactivation.
+
 ---
 
 ## 9. Check Understanding
@@ -269,5 +280,5 @@ db2 "CONNECT RESET"
 - [H-01: Baselines, Workload Measurement, and Time-Spent Model](H-01-baselines-workload-time-spent-isolation.md)
 
 ### Authoritative References:
-- [IBM Documentation: Buffer pool design and tuning](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Sort memory (SORTHEAP / SHEAPTHRES_SHR) tuning](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Modifying buffer pools](https://www.ibm.com/docs/en/db2/12.1?topic=pools-modifying-buffer)
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)

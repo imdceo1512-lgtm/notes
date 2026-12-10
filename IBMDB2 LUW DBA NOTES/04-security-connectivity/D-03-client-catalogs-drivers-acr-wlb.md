@@ -135,6 +135,15 @@ db2 "VALUES CURRENT SERVER"
 db2 "CONNECT RESET"
 ```
 
+#### Step 5: Rollback / Escalation Boundary
+If an alias points to the wrong host or port after testing:
+```bash
+db2 "UNCATALOG DATABASE LABALIAS"
+db2 "UNCATALOG NODE n_lab"
+db2 "TERMINATE"
+```
+*(Escalate to network/firewall owners if `nc -zv` fails to reach the server port.)*
+
 ---
 
 ### Branch 2: Configure DSN-less `db2dsdriver.cfg` with ACR and Validate
@@ -142,7 +151,13 @@ db2 "CONNECT RESET"
 *Identity:* Application OS user  
 *Required Authority:* Write access to `db2dsdriver.cfg`
 
-#### Step 1: Author `db2dsdriver.cfg`
+#### Step 1: Precheck Existing Driver Configuration
+```bash
+echo "DB2DSDRIVER_CFG_PATH=${DB2DSDRIVER_CFG_PATH:-<unset>}"
+ls -la ~/sqllib/cfg/db2dsdriver.cfg 2>/dev/null || echo "No default db2dsdriver.cfg present"
+```
+
+#### Step 2: Author `db2dsdriver.cfg`
 Create `${DB2DSDRIVER_CFG_PATH}/db2dsdriver.cfg` (or default `~/sqllib/cfg/db2dsdriver.cfg`):
 ```xml
 <configuration>
@@ -166,14 +181,14 @@ Create `${DB2DSDRIVER_CFG_PATH}/db2dsdriver.cfg` (or default `~/sqllib/cfg/db2ds
 </configuration>
 ```
 
-#### Step 2: Validate Configuration with `db2cli`
+#### Step 3: Validate Configuration with `db2cli`
 ```bash
 # Validate XML syntax, DSN resolution, and test live TCP connection
-db2cli validate -dsn LABALIAS -connect -user appuser -passwd <prompted_or_env>
+db2cli validate -dsn LABALIAS -connect -user appuser
 ```
-*(In production scripts, avoid passing passwords on CLI flags; supply interactively or via test harness).*
+*(Provide password interactively when prompted; avoid passing secrets on CLI flags).*
 
-#### Step 3: Rollback / Uncatalog Boundary
+#### Step 4: Rollback / Uncatalog Boundary
 If a catalog entry points to an old server:
 ```bash
 db2 "UNCATALOG DATABASE LABALIAS"
@@ -289,14 +304,21 @@ EOF
 
 DB2DSDRIVER_CFG_PATH=/tmp/test_dsdriver.cfg db2cli validate -dsn LAB_REM
 
-# 4. Cleanup
+# 4. Safe Failure Drill: Validate a non-existent DSN and test missing alias
+DB2DSDRIVER_CFG_PATH=/tmp/test_dsdriver.cfg db2cli validate -dsn LAB_MISSING
+db2 "CONNECT TO LAB_MISSING"
+# Expect db2cli validation error for LAB_MISSING and SQL1013N from CLP!
+
+# 5. Cleanup / Reset
 rm -f /tmp/test_dsdriver.cfg
 db2 "UNCATALOG DATABASE LAB_REM"
 db2 "UNCATALOG NODE n_local"
 db2 "TERMINATE"
 ```
 
-**Expected Result:** `db2cli validate` reports valid XML and DSN resolution; uncatalog removes temporary entries cleanly.
+**Expected Result:** `db2cli validate` reports valid XML and DSN resolution for `LAB_REM`, fails cleanly on `LAB_MISSING` (`SQL1013N` in CLP), and uncatalog + `TERMINATE` removes temporary entries cleanly.
+
+**Explanation:** Separating CLP binary catalogs (`sqldbdir`) from driver XML (`db2dsdriver.cfg`) lets lightweight drivers use ACR/WLB without a full Db2 client instance, while `db2 TERMINATE` clears the CLP `db2bp` directory cache after catalog changes.
 
 ---
 
@@ -329,5 +351,5 @@ db2 "TERMINATE"
 - [G-03: HADR Setup, Takeover, Reintegration, and Failback](../07-hadr-replication-topologies/G-03-hadr-setup-takeover-reintegration-failback.md)
 
 ### Authoritative References:
-- [IBM Documentation: CATALOG TCPIP NODE and CATALOG DATABASE](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2dsdriver.cfg configuration file and ACR](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: IBM Data Server Driver configuration file (`db2dsdriver.cfg`) location](https://www.ibm.com/docs/en/db2/12.1?topic=files-ibm-data-server-driver-configuration-file-location)
+- [IBM Documentation: authentication — Authentication type configuration parameter](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-authentication-type-configuration-parameter)

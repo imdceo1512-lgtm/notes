@@ -252,10 +252,11 @@ db2 +c "INSERT INTO app.orders VALUES (201, 2001, 500.00)"
 # 4. Set savepoint
 db2 +c "SAVEPOINT sp1 ON ROLLBACK RETAIN CURSORS"
 
-# 5. Insert second row
+# 5. Safe Failure Drill: Insert second row and intentionally trigger duplicate PK (SQL0803N / SQLSTATE 23505)
 db2 +c "INSERT INTO app.orders VALUES (202, 2002, 600.00)"
+db2 +c "INSERT INTO app.orders VALUES (201, 2001, 500.00)" || echo "Expected SQL0803N duplicate key"
 
-# 6. Rollback to savepoint
+# 6. Rollback to savepoint (reverts row 202, preserves row 201)
 db2 +c "ROLLBACK TO SAVEPOINT sp1"
 
 # 7. Commit UOW
@@ -263,9 +264,15 @@ db2 +c "COMMIT"
 
 # 8. Verify row 201 exists, row 202 does not
 db2 "SELECT order_id FROM app.orders WHERE order_id IN (201, 202)"
+
+# 9. Cleanup / Reset: Remove test row and close CLP backend
+db2 "DELETE FROM app.orders WHERE order_id = 201"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Row 201 is committed; row 202 is reverted by the savepoint rollback.
+**Expected Result:** Duplicate insert triggers `SQL0803N`, `ROLLBACK TO SAVEPOINT sp1` reverts row `202` while preserving row `201`, and cleanup leaves `app.orders` unchanged.
+
+**Explanation:** Savepoints give multi-step transactions a finer rollback boundary than full UOW `ROLLBACK`, letting an application recover from localized constraint errors (`SQLSTATE 23505`) without losing earlier valid work.
 
 ---
 
@@ -299,5 +306,5 @@ db2 "SELECT order_id FROM app.orders WHERE order_id IN (201, 202)"
 - [H-05: Locks, Deadlocks, Isolation, and Concurrency](../08-performance-concurrency-maintenance/H-05-locks-deadlocks-isolation-concurrency.md)
 
 ### Authoritative References:
-- [IBM Documentation: Isolation levels in Db2](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Currently committed semantics](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Isolation levels](https://www.ibm.com/docs/en/db2/12.1?topic=isolation-levels)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)

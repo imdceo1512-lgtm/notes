@@ -172,6 +172,10 @@ db2 "CONNECT TO LABDB" && db2 "INSERT INTO app.heartbeat VALUES (CURRENT TIMESTA
 db2 "START HADR ON DATABASE LABDB AS STANDBY"
 ```
 
+#### Rollback / Escalation Boundary (All HADR Role Changes)
+- **Planned Takeover Rollback:** Wait for the former Primary (now Standby) to reach `HADR_STATE = PEER` (`HADR_LOG_GAP = 0`), then execute `db2 "TAKEOVER HADR ON DATABASE LABDB"` on the former Primary to fail back with zero data loss.
+- **Forced Takeover / Reintegration Escalation:** If `START HADR ... AS STANDBY` fails with `SQL1768N` (diverged log chain / split-brain), **stop immediately**—never force `START HADR AS PRIMARY`. Isolate the unwanted Primary (`FORCE APPLICATIONS ALL` -> `DEACTIVATE DB`), escalate to the incident lead to reconcile any divergent rows, and reinitialize the Standby from a fresh `BACKUP` + `RESTORE`.
+
 ---
 
 ## 6. Worked Example
@@ -265,6 +269,15 @@ ss -tulpn | grep 50000
 
 **Expected Result:** Pre-takeover gate verifies every prerequisite (`HADR_STATE`, `LOG_GAP`, `LOGINDEXBUILD`, `ALTERNATE SERVER`) before any role change is attempted.
 
+#### Safe Failure Drill:
+- Test the Pre-Takeover Gate against a non-`PEER` or standalone `LABDB`: when `HADR_STATE != PEER` or `HADR_LOG_GAP > 0` (or `Alternate Server` is blank), the gate evaluates to **NO-GO**—confirming you must abort a planned takeover rather than forcing `BY FORCE` on an unfenced pair.
+
+#### Cleanup / Reset:
+- Read-only pre-takeover validation lab; no HADR roles, backups, or configuration parameters were altered. Run `db2 "TERMINATE"` if a CLP backend process was started.
+
+#### Explanation:
+- Verifying `HADR_STATE = PEER`, `HADR_LOG_GAP = 0`, `LOGINDEXBUILD = ON`, and `ALTERNATE SERVER` before issuing `TAKEOVER HADR` guarantees zero-loss role swaps and ensures clients reconnect automatically via ACR.
+
 ---
 
 ## 9. Check Understanding
@@ -297,5 +310,5 @@ ss -tulpn | grep 50000
 - [K-03: Availability/Change Practicum: HADR, Upgrade, and Rollback](../11-senior-dba-capstone/K-03-availability-change-practicum-hadr-upgrade.md)
 
 ### Authoritative References:
-- [IBM Documentation: Initializing HADR and role switching](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: TAKEOVER HADR command and split-brain prevention](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Switching database roles in HADR](https://www.ibm.com/docs/en/db2/12.1?topic=hadr-switching-database-roles-in-high-availability-disaster-recovery)
+- [IBM Documentation: TAKEOVER HADR command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-takeover-hadr-command)

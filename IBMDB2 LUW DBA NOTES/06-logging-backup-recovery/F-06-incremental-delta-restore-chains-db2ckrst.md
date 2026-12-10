@@ -97,19 +97,28 @@ sequenceDiagram
 *Identity:* `db2inst1`  
 *Required Authority:* `SYSADM` or `SYSCTRL`
 
+#### Step 1: Precheck Chain Order with `db2ckrst`
 ```bash
-# 1. Precheck: Inspect required chain via db2ckrst
 db2ckrst -d LABDB -t 20261210140000 -r database
+```
 
-# 2. Deactivate database / ensure no connections
+#### Step 2: Scoped Execution — Execute Automatic Incremental Restore
+```bash
+# Deactivate database / ensure no connections
 db2 "FORCE APPLICATIONS ALL"
 db2 "DEACTIVATE DATABASE LABDB"
 
-# 3. Execute automatic incremental restore
+# Execute automatic incremental restore
 db2 "RESTORE DATABASE LABDB INCREMENTAL AUTOMATIC FROM /db2bkp TAKEN AT 20261210140000 WITHOUT PROMPTING"
 
-# 4. Rollforward to complete recovery
+# Rollforward to complete recovery
 db2 "ROLLFORWARD DATABASE LABDB TO END OF LOGS AND COMPLETE"
+```
+
+#### Step 3: Postcheck Verification
+```bash
+db2 "ACTIVATE DATABASE LABDB"
+db2 "LIST HISTORY BACKUP SINCE $(date +%Y%m%d) FOR LABDB"
 ```
 
 ---
@@ -145,11 +154,12 @@ db2 "SELECT COUNT(*) FROM app.bkp_test"
 db2 "CONNECT RESET"
 ```
 
-#### Step 3: Abort / Restart Boundary
-If you accidentally apply an image out of order (`SQL2570N`), abort the incomplete incremental restore chain before restarting:
+#### Step 3: Rollback / Recovery Boundary
+- **Out-of-Order Chain (`SQL2570N`):** If you accidentally apply an incremental/delta image out of order (or abort mid-chain), run `RESTORE DATABASE <target_db> ABORT` immediately to clear the incomplete restore chain state before restarting with the exact `db2ckrst` order:
 ```bash
 db2 "RESTORE DATABASE NEWDB ABORT"
 ```
+- **In-Place Overwrite Caution:** Overwriting an existing database in Branch 1 replaces live tablespaces once the restore begins; preserve surviving `/db2log` active logs and validate images with `db2ckbkp` first (or test into `INTO NEWDB`).
 
 ---
 
@@ -231,9 +241,21 @@ db2ckrst -d LABDB -t "${LATEST_TS}" -r database
 
 # 3. Verify every image listed by db2ckrst exists on disk
 ls -lh /tmp/lab_bkp/
+
+# 4. Safe Failure Drill: Run db2ckrst for a non-existent timestamp and verify Pass 2 vs Pass 1 safety
+db2ckrst -d LABDB -t 19990101000000 -r database
+# Expect db2ckrst to report no valid backup chain for 19990101000000 without touching LABDB!
+# (If practicing a manual chain into a clone CLONEDB and applying Full before Target Pass 1,
+#  Db2 throws SQL2570N; clear it cleanly via: db2 "RESTORE DATABASE CLONEDB ABORT")
+
+# 5. Cleanup / Reset (Read-only inspection lab; unset temp shell variable and reset CLP)
+unset LATEST_TS
+db2 "TERMINATE"
 ```
 
-**Expected Result:** `db2ckrst` prints the exact Target -> Full -> Intermediate -> Target manual restore sequence matching the backup files on disk.
+**Expected Result:** `db2ckrst` prints the exact Target -> Full -> Intermediate -> Target manual restore sequence matching the backup files on disk, and rejects non-existent timestamps safely.
+
+**Explanation:** Manual incremental/delta recovery must touch the target image twice—first to initialize the control metadata and history chain, then after Base Full and intermediate images to apply the final delta page overlay—while `db2ckrst` eliminates ordering mistakes (`SQL2570N`).
 
 ---
 
@@ -266,5 +288,5 @@ ls -lh /tmp/lab_bkp/
 - [K-02: Recovery Practicum: Full, Incremental, PIT, and Tablespace](../11-senior-dba-capstone/K-02-recovery-practicum-full-incr-pit-tbsp.md)
 
 ### Authoritative References:
-- [IBM Documentation: db2ckrst — Check incremental restore image sequence](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Restoring from incremental backups](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2ckrst — Check incremental restore image sequence](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2ckrst-check-restore-command)
+- [IBM Documentation: RESTORE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-restore-database)

@@ -130,6 +130,10 @@ diff -u "${CHG_DIR}/04_db_cfg.txt" "${CHG_DIR}/post_db_cfg.txt" || true
 #### Step 4: Expected Result
 - Zero unexpected `Severe`/`Error` entries in `db2diag.log`, `0` pending tables, `0` invalid objects/packages, and `diff` matches only the intended RFC change!
 
+#### Step 5: Rollback / Escalation Boundary
+- **Hard Stop Gate:** If the pre-approved Stop Time (`Window_End - Rollback_Duration`) arrives before Step 3 acceptance passes, or if Step 3 reports new `Severe`/`Error` entries, pending tables (`STATUS != 'N'`), or failed app smoke tests, **halt forward work immediately**.
+- **Rollback & Escalation:** Revert configuration using the saved baseline (`03_dbm_cfg.txt` / `04_db_cfg.txt`) or restore the pre-change verified backup, re-run Step 3 verification, and escalate to Change Control / Incident Lead.
+
 ---
 
 ## 6. Worked Example
@@ -209,6 +213,15 @@ rm -rf /tmp/lab_rfc
 
 **Expected Result:** `diff -u` isolates only `LOCKTIMEOUT`, `db2diag` shows zero errors, and rollback restores original state.
 
+#### Safe Failure Drill:
+- Inspect the `diff -u` output between `pre_db_cfg.txt` and `post_db_cfg.txt` *before* reverting `LOCKTIMEOUT`: verify how a single unexpected parameter change immediately surfaces in `diff -u`, and confirm that skipping Step 4 rollback would leave configuration drift behind.
+
+#### Cleanup / Reset:
+- Restore `LOCKTIMEOUT` to its baseline value (`db2 "UPDATE DB CFG FOR LABDB USING LOCKTIMEOUT 30 IMMEDIATE"`), verify `diff -u` against `pre_db_cfg.txt` is clean, run `db2 "CONNECT RESET"`, and remove `/tmp/lab_rfc` (`rm -rf /tmp/lab_rfc`).
+
+#### Explanation:
+- Capturing pre- and post-change configuration bundles and diffing them eliminates silent parameter drift, while practicing rollback inside the lab validates exact recovery commands before production windows.
+
 ---
 
 ## 9. Check Understanding
@@ -239,4 +252,5 @@ rm -rf /tmp/lab_rfc
 - [K-03: Availability/Change Practicum: HADR, Upgrade, and Rollback](../11-senior-dba-capstone/K-03-availability-change-practicum-hadr-upgrade.md)
 
 ### Authoritative References:
-- [IBM Documentation: Db2 operational maintenance best practices](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2look — Db2 statistics and DDL extraction tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2look)
+- [IBM Documentation: Fix list for Db2 Version 12.1](https://www.ibm.com/docs/en/db2/12.1?topic=releases-fix-list-version)

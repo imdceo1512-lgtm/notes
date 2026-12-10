@@ -80,7 +80,14 @@ flowchart TD
 *Identity:* Automation runner user  
 *Required Authority:* Scoped target SSH / Db2 admin role
 
-#### Step 1: Author Fleet Rollout Engine (`/tmp/fleet_rollout.py`)
+#### Step 1: Precheck Controller, Wave Grouping, and Dry-Run Scope
+```bash
+python3 --version
+# Confirm inventory separates wave 0 (canary), wave 1 (standbys), and wave 2 (primaries)
+# Always execute with dry_run=True first before setting dry_run=False
+```
+
+#### Step 2: Author Fleet Rollout Engine (`/tmp/fleet_rollout.py`)
 ```python
 #!/usr/bin/env python3
 """Canary-gated, concurrency-bounded Db2 fleet rollout simulator with circuit breaker."""
@@ -162,17 +169,22 @@ if __name__ == "__main__":
     sys.exit(1 if report["aborted"] else 0)
 ```
 
-#### Step 2: Execute & Observe Circuit Breaker + Automatic Rollback
+#### Step 3: Execute & Observe Circuit Breaker + Automatic Rollback
 ```bash
 python3 /tmp/fleet_rollout.py || echo "Fleet halted cleanly by circuit breaker (rc=$?)"
-rm -f /tmp/fleet_rollout.py
 ```
 
-#### Step 3: Expected Result
+#### Step 4: Expected Result
 - Wave `0` (`canary-01`) succeeds (`changed=True`).
 - Wave `1` hits `simulate_fail` on `prod-db-03` -> Circuit Breaker trips (`aborted=True`).
 - Wave `2` (`prim-01`, `prim-02`) is **completely `skipped`** (protected!).
 - `rollback_changed` automatically reverts `canary-01` and `stby-01` back to `15` (leaving `stby-02`, which was already `30`, untouched!).
+
+#### Step 5: Rollback / Escalation Boundary
+```bash
+rm -f /tmp/fleet_rollout.py
+```
+- **Escalation boundary:** When `aborted=True`, do **not** manually force Wave 2 targets; preserve the JSON receipt (`results` + `rollbacks`), verify `rollback_changed` reverted only `changed=True` targets, and escalate to the change owner with the failed target's `db2diag` logs.
 
 ---
 
@@ -253,6 +265,43 @@ EOF
 
 **Expected Result:** Clean JSON receipt separating canary from wave execution under dry-run mode.
 
+#### Safe Failure Drill:
+Simulate a circuit-breaker trip in Wave 1 (`stby-fail` returns `failed`) and confirm Wave 2 (`prim-01`) stays `skipped` while rollback only reverts `changed=True` targets (`canary-01`):
+```bash
+python3 - << 'EOF'
+import json
+inv = [
+    {"name": "canary-01", "wave": 0, "val": 15},
+    {"name": "stby-ok",   "wave": 1, "val": 30},
+    {"name": "stby-fail", "wave": 1, "val": 15, "fail": True},
+    {"name": "prim-01",   "wave": 2, "val": 15},
+]
+desired = 30
+results, aborted = [], False
+for w in sorted({t["wave"] for t in inv}):
+    for t in [x for x in inv if x["wave"] == w]:
+        if aborted:
+            results.append({"target": t["name"], "wave": w, "status": "skipped", "changed": False})
+        elif t.get("fail"):
+            results.append({"target": t["name"], "wave": w, "status": "failed", "changed": False})
+            aborted = True
+        else:
+            chg = (t["val"] != desired)
+            results.append({"target": t["name"], "wave": w, "status": "ok", "changed": chg, "prev": t["val"]})
+rollbacks = [{"target": r["target"], "revert_to": r["prev"]} for r in results if r["status"] == "ok" and r["changed"]]
+print(json.dumps({"aborted": aborted, "results": results, "rollbacks": rollbacks}, indent=2))
+EOF
+```
+
+#### Cleanup / Reset:
+```bash
+rm -f /tmp/fleet_rollout.py
+```
+*(In-memory Python simulation; no live Db2 databases or inventory files were altered.)*
+
+#### Explanation:
+Separating targets into `canary -> standbys -> primaries` waves with a strict failure circuit breaker guarantees that a Wave 1 failure halts the rollout before touching any Wave 2 primary, and tracking `changed` + `prev` prevents rollback from overwriting targets like `stby-ok` that were already at `30`.
+
 ---
 
 ## 9. Check Understanding
@@ -285,3 +334,5 @@ EOF
 ### Authoritative References:
 - [Ansible Documentation: Rolling updates (`serial`) and error handling (`max_fail_percentage`)](https://docs.ansible.com/)
 - [Google SRE Book: Canarying and Safe Rollouts](https://sre.google/books/)
+- [IBM Documentation: db2diag - Logs analysis tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2diag-logs-analysis-tool)
+- [IBM Documentation: MON_GET_DATABASE table function - Get database metrics](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)

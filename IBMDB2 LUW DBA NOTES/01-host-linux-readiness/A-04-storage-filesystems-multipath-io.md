@@ -151,6 +151,7 @@ for host in /sys/class/scsi_host/host*/scan; do echo "- - -" > ${host}; done
 # Re-trigger multipath discovery
 multipath -r
 ```
+**Escalation Boundary:** If paths remain `failed`/`faulty` or zero active paths remain (`queue_if_no_path` stalls I/O), stop database writes and escalate immediately to SAN/storage engineering. Never `kill -9` `db2sysc` during a storage hang or delete container files on disk.
 
 ---
 
@@ -252,12 +253,17 @@ iostat -xz 1 5
 # 4. Check mount options for active database volumes
 mount | grep -E "db2data|db2log"
 
-# 5. Failure Drill: Verify filesystem emergency expansion capability
-# Verify volume group has free extents
+# 5. Safe Failure Drill: Run a tiny synchronous write test and inspect capacity/VG headroom
+dd if=/dev/zero of=/tmp/db2_io_drill.tmp bs=4k count=256 oflag=dsync 2>&1
 sudo vgs
+
+# 6. Cleanup / Reset: Remove temporary test file (storage/multipath inspection is read-only)
+rm -f /tmp/db2_io_drill.tmp
 ```
 
-**Expected Result:** Block devices are identified, `iostat` reports latency within production limits, and filesystems report `noatime,nodiratime`.
+**Expected Result:** Block devices are identified, `iostat` reports latency within production limits (`w_await < 5 ms` on log devices), filesystems report `noatime,nodiratime`, and the temporary drill file is removed.
+
+**Explanation:** Synchronous `dsync` writes simulate transaction log flush behavior (`db2loggw`), exposing storage write-cache or path latency bottlenecks without touching active Db2 containers or modifying LVM state.
 
 ---
 
@@ -290,5 +296,6 @@ sudo vgs
 - [F-01: Circular and Archive Logging Architecture](../06-logging-backup-recovery/F-01-circular-archive-logging-chains-log-full.md)
 
 ### Authoritative References:
-- [IBM Documentation: Storage considerations for Db2](https://www.ibm.com/docs/en/db2/12.1)
-- [Red Hat Enterprise Linux 9: Managing Device-Mapper Multipath](https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/9)
+- [IBM Documentation: CREATE TABLESPACE statement](https://www.ibm.com/docs/en/db2/12.1?topic=statements-create-tablespace)
+- [IBM Documentation: MON_GET_TABLESPACE table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-tablespace)
+- [Red Hat Enterprise Linux: Documentation Portal (DM Multipath)](https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/)

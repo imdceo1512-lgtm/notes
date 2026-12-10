@@ -252,17 +252,24 @@ SQL1063N  DB2START processing was successful.
 # 4. Check instance status
 db2 get instance
 
-# 5. Stop instance cleanly
+# 5. Safe Failure Drill: Activate LABDB and observe graceful db2stop refusal (SQL1025N)
+db2 "ACTIVATE DATABASE LABDB"
+db2stop || echo "Expected SQL1025N while LABDB is active"
+
+# 6. Stop instance cleanly using force
 db2stop force
 
-# 6. Verify process table has no running db2sysc
+# 7. Verify process table has no running db2sysc
 pgrep db2sysc || echo "Instance is stopped"
 
-# 7. Start instance
+# 8. Cleanup / Reset: Start instance and restore LABDB active state
 db2start
+db2 "ACTIVATE DATABASE LABDB"
 ```
 
-**Expected Result:** `db2ls` lists the 12.1 install directory; `db2stop force` terminates `db2sysc`; `db2start` restores engine execution with `SQL1063N`.
+**Expected Result:** `db2ls` lists the 12.1 install directory; graceful `db2stop` refuses with `SQL1025N` while `LABDB` is active; `db2stop force` terminates `db2sysc`; `db2start` and `ACTIVATE DATABASE` restore normal service.
+
+**Explanation:** Graceful `db2stop` refuses to shut down while databases remain explicitly activated or connected (`SQL1025N`) to protect in-flight work; `db2stop force` severs connections and triggers crash recovery if needed on the next startup.
 
 ---
 
@@ -296,5 +303,7 @@ db2start
 - [I-02: Fix Packs, Software Maintenance, and Install Copies](../09-change-upgrades-migration-architecture/I-02-fix-packs-install-copies-topology-sequencing.md)
 
 ### Authoritative References:
-- [IBM Documentation: db2icrt — Create instance command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2licm — License management tool](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2icrt — Create instance command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2icrt-create-instance)
+- [IBM Documentation: Creating an instance using db2icrt](https://www.ibm.com/docs/en/db2/12.1?topic=instances-creating-an-instance-using-db2icrt)
+- [IBM Documentation: db2start — Start Db2 command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2start-start-command)
+- [IBM Documentation: Installation prerequisites for Db2 database servers (Linux and UNIX)](https://www.ibm.com/docs/en/db2/12.1?topic=installation-prerequisites-database-server-linux-unix)

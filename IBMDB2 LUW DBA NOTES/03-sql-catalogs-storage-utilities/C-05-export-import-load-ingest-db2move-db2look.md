@@ -122,13 +122,13 @@ db2 "EXPORT TO /tmp/db2_stage/orders.ixf OF IXF SELECT * FROM app.orders"
 
 #### Step 2: Scoped Execution — Perform High-Speed LOAD with COPY YES
 ```bash
-# Bulk load data into app.orders using COPY YES (required for archive logging)
+# Bulk load data into app.orders using COPY YES (required for archive logging; mutually exclusive with NONRECOVERABLE)
+mkdir -p /tmp/db2_stage/load_copy
 db2 "LOAD FROM /tmp/db2_stage/orders.ixf OF IXF \
      INSERT INTO app.orders \
-     COPY YES TO /tmp/db2_stage/load_copy \
-     NONRECOVERABLE"
+     COPY YES TO /tmp/db2_stage/load_copy"
 ```
-*(Note: Use `COPY YES TO <path>` in production to support point-in-time recovery).*
+*(Note: Use `COPY YES TO <path>` in production archive-logged databases to support rollforward recovery; `NONRECOVERABLE` is only for scratch/rebuildable tables).*
 
 #### Step 3: Expected Result
 - `EXPORT` returns: `Number of rows exported: <N>`.
@@ -258,15 +258,26 @@ db2 "LOAD FROM /tmp/lab_data/orders_bak.ixf OF IXF \
      INSERT INTO app.orders_stage \
      COPY YES TO /tmp/lab_data"
 
-# 5. Resolve Set Integrity Pending
+# 5. Safe Failure Drill: Attempt SELECT before SET INTEGRITY to observe SQL0668N rc=1 (Set Integrity Pending)
+db2 "SELECT COUNT(*) FROM app.orders_stage" || echo "Expected SQL0668N rc=1 until SET INTEGRITY runs"
+db2 "SELECT TABNAME, STATUS FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' AND TABNAME='ORDERS_STAGE'"
+
+# 6. Resolve Set Integrity Pending
 db2 "SET INTEGRITY FOR app.orders_stage IMMEDIATE CHECKED"
 
-# 6. Extract DDL using db2look
+# 7. Extract DDL using db2look
 db2look -d LABDB -e -z APP -o /tmp/lab_data/app_ddl.sql
 cat /tmp/lab_data/app_ddl.sql | head -n 20
+
+# 8. Cleanup / Reset: Drop staging table, remove temp files, and terminate CLP
+db2 "DROP TABLE app.orders_stage"
+rm -rf /tmp/lab_data
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Data is exported, loaded, constraints validated, and schema DDL generated cleanly.
+**Expected Result:** Data is exported and loaded; querying before `SET INTEGRITY` fails cleanly with `SQL0668N rc=1` (`STATUS='C'`); `SET INTEGRITY` restores `STATUS='N'`; `db2look` extracts DDL; and cleanup removes staging artifacts.
+
+**Explanation:** `LOAD` bypasses SQL row-by-row constraint checking for speed and therefore places the table in `Set Integrity Pending` (`STATUS='C'`) until `SET INTEGRITY` validates constraints; `COPY YES` ensures loaded pages are recoverable during rollforward.
 
 ---
 
@@ -300,5 +311,10 @@ cat /tmp/lab_data/app_ddl.sql | head -n 20
 - [I-04: Cross-Platform Migration and Logical Data Movement](../09-change-upgrades-migration-architecture/I-04-cross-platform-migration-endianness-reconciliation.md)
 
 ### Authoritative References:
-- [IBM Documentation: LOAD command reference](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2look — DB2 schema structure extraction tool](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: EXPORT command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-export)
+- [IBM Documentation: IMPORT command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-import)
+- [IBM Documentation: LOAD command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-load)
+- [IBM Documentation: INGEST command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-ingest)
+- [IBM Documentation: db2move command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2move)
+- [IBM Documentation: db2look command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2look)
+- [IBM Documentation: SET INTEGRITY statement](https://www.ibm.com/docs/en/db2/12.1?topic=statements-set-integrity)

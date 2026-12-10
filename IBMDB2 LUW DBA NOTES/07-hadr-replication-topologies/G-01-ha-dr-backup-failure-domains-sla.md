@@ -120,6 +120,10 @@ db2 "LIST DB DIRECTORY" | grep -iE "Database alias|Alternate"
 db2 "GET DBM CFG" | grep -iE "KEYSTORE_LOCATION|SSL_SVCENAME|AUTHENTICATION"
 ```
 
+#### Step 5: Escalation / Stop Boundary
+- Read-only architecture audit; do not alter production configuration during discovery.
+- **Stop & Escalate:** If `LOGARCHMETH1 = OFF`, backups reside only on the primary host, `HADR_STATE != PEER` (for HA pairs), or `.p12` keystore custody / `ALTERNATE SERVER` is missing, halt production SLA sign-off and escalate to infrastructure/security owners to close the gap.
+
 ---
 
 ## 6. Worked Example
@@ -198,6 +202,15 @@ db2 "GET DBM CFG" | grep -iE "KEYSTORE|SSL_SVCENAME|AUTHENTICATION"
 
 **Expected Result:** Every outage maps to a distinct recovery mechanism, with zero reliance on HADR for logical corruption.
 
+#### Safe Failure Drill:
+- Check what happens when `LOGARCHMETH1 = OFF` or `Alternate Server = None` in the audit output above: even if `db2pd -hadr` shows a healthy pair, missing archive logs eliminate point-in-time recovery against `DROP TABLE`, and a missing `ALTERNATE SERVER` leaves clients stranded with `SQL30081N` after a takeover.
+
+#### Cleanup / Reset:
+- Read-only lab; no database objects, HADR settings, or files were modified. Run `db2 "TERMINATE"` if you want to close the local CLP background process.
+
+#### Explanation:
+- Mapping each scenario to HA, DR, or Immutable Backup clarifies why HADR log shipping replicates destructive SQL just as faithfully as valid commits—and why `LOGARCHMETH1`, keystore replication, and ACR configuration must be audited alongside HADR.
+
 ---
 
 ## 9. Check Understanding
@@ -228,4 +241,4 @@ db2 "GET DBM CFG" | grep -iE "KEYSTORE|SSL_SVCENAME|AUTHENTICATION"
 - [G-03: HADR Setup, Takeover, Reintegration, and Failback](G-03-hadr-setup-takeover-reintegration-failback.md)
 
 ### Authoritative References:
-- [IBM Documentation: High availability and disaster recovery overview](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: High availability and disaster recovery (HADR)](https://www.ibm.com/docs/en/db2/12.1?topic=hadr-high-availability-disaster-recovery)

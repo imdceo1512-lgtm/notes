@@ -80,7 +80,14 @@ flowchart TD
 *Identity:* `db2inst1`  
 *Required Authority:* `SYSMON` (collector); `DBADM` (mutating runbook)
 
-#### Step 1: Author Bounded Collector (`/tmp/db2_bounded_collect.sh`)
+#### Step 1: Precheck Binaries, Profile, and Existing Lock State
+```bash
+command -v flock timeout db2pd
+ls -l "${HOME}/sqllib/db2profile"
+fuser /tmp/db2_bounded_collect.lock 2>/dev/null || echo "No active lock holder"
+```
+
+#### Step 2: Author Bounded Collector (`/tmp/db2_bounded_collect.sh`)
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
@@ -126,7 +133,7 @@ echo "$(date -u +%FT%TZ) SUMMARY ok=${ok_cnt} failed=${#fail_dbs[@]} targets=[${
 (( ${#fail_dbs[@]} == 0 ))
 ```
 
-#### Step 2: Test Both Dry-Run and Execute Modes
+#### Step 3: Test Both Dry-Run and Execute Modes
 ```bash
 chmod 700 /tmp/db2_bounded_collect.sh
 
@@ -137,14 +144,17 @@ chmod 700 /tmp/db2_bounded_collect.sh
 /tmp/db2_bounded_collect.sh --execute
 ```
 
-#### Step 3: Expected Result
+#### Step 4: Expected Result
 - Default invocation prints exact planned commands without touching Db2.
 - `--execute` runs `timeout 20 db2pd` per DB, isolates any inactive/missing DB into `fail_dbs`, finishes all healthy DBs, and returns exit code `0` (all OK) or `1` (partial failure summary).
 
-#### Step 4: Cleanup Boundary
+#### Step 5: Rollback / Escalation Boundary
 ```bash
-rm -f /tmp/db2_bounded_collect.sh /tmp/db2_bounded_collect.lock
+rm -f /tmp/db2_bounded_collect.sh
+# Remove lockfile ONLY when no collector PID holds it:
+fuser /tmp/db2_bounded_collect.lock 2>/dev/null || rm -f /tmp/db2_bounded_collect.lock
 ```
+- **Escalation boundary:** If multiple databases return `rc=124` (timeout) or `db2pd` stalls, stop scheduling new runs, inspect `ps -ef | grep db2pd` and `db2diag -H 15m`, and escalate to the on-call DBA before running any mutating runbook with `--execute`.
 
 ---
 
@@ -221,12 +231,34 @@ wait
 # 4. Test timeout exit code (expect rc=124)
 rc=0; timeout -k 2 2 sleep 10 || rc=$?
 echo "Timeout exited with rc=${rc} (124 = timed out)"
-
-# 5. Cleanup
-rm -f /tmp/lab_j02.lock
 ```
 
 **Expected Result:** `flock -n` skips immediately while locked, and `timeout` terminates the slow task cleanly with `rc=124`.
+
+#### Safe Failure Drill:
+Verify partial-failure isolation across two targets where one database alias is intentionally invalid (`NO_SUCH_DB`) and one is valid (`LABDB`):
+```bash
+fail_cnt=0
+for db in NO_SUCH_DB LABDB; do
+    rc=0; timeout -k 2 5 db2pd -db "${db}" -logs >/dev/null 2>&1 || rc=$?
+    if (( rc == 0 )); then
+        echo "INFO db=${db} status=OK"
+    else
+        echo "WARN db=${db} status=FAILED rc=${rc} (isolated; continuing)"
+        ((fail_cnt++)) || true
+    fi
+done
+echo "Total isolated failures: ${fail_cnt}"
+```
+
+#### Cleanup / Reset:
+```bash
+rm -f /tmp/lab_j02.lock
+```
+*(Read-only lab; confirm no background `sleep` or `db2pd` test process remains.)*
+
+#### Explanation:
+`flock -n` prevents overlapping cron/scheduler runs from piling up when a previous collector stalls, while `timeout -k 2 2` bounds each per-target call so a single unresponsive database returns `rc=124` and is recorded in `fail_dbs` without blocking checks on healthy databases.
 
 ---
 
@@ -258,3 +290,4 @@ rm -f /tmp/lab_j02.lock
 
 ### Authoritative References:
 - [Linux man-pages: flock(1) and timeout(1)](https://man7.org/linux/man-pages/)
+- [IBM Documentation: db2pd - Monitor and troubleshoot database command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)

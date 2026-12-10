@@ -266,12 +266,25 @@ TS_VAL=$(db2ckbkp -h "${TS_IMG}" | awk -F'-- ' '/Timestamp/{gsub(/ /,"",$2); pri
 db2 "RESTORE DATABASE LABDB TABLESPACE (USERSPACE1) ONLINE FROM /tmp/lab_bkp TAKEN AT ${TS_VAL} WITHOUT PROMPTING"
 db2 "LIST TABLESPACES"
 
-# 5. Rollforward USERSPACE1 online to end of logs
+# 5. Safe Failure Drill: Attempt to access USERSPACE1 while Rollforward Pending (0x0080)
+db2 "CONNECT TO LABDB"
+db2 "SELECT COUNT(*) FROM SYSCAT.TABLES"   # SYSCATSPACE stays 100% online!
+# Any query touching a table in USERSPACE1 fails with SQL0290N until Step 6 completes!
+db2 "CONNECT RESET"
+
+# 6. Rollforward USERSPACE1 online to end of logs
 db2 "ROLLFORWARD DATABASE LABDB TO END OF LOGS AND COMPLETE TABLESPACE (USERSPACE1) ONLINE"
 db2 "SELECT TBSP_NAME, TBSP_STATE FROM TABLE(MON_GET_TABLESPACE('USERSPACE1', -2))"
+
+# 7. Cleanup / Reset
+unset TS_IMG TS_VAL
+db2 "TERMINATE"
+# Remove /tmp/lab_bkp once all Domain F labs are finished: rm -rf /tmp/lab_bkp
 ```
 
-**Expected Result:** `USERSPACE1` transitions through `ROLLFORWARD PENDING` back to `NORMAL` while `LABDB` stays online.
+**Expected Result:** `USERSPACE1` transitions through `ROLLFORWARD PENDING` (`0x0080`, where `SYSCATSPACE` remains readable while `USERSPACE1` objects return `SQL0290N`) back to `NORMAL` while `LABDB` stays online.
+
+**Explanation:** Online tablespace recovery isolates `ROLLFORWARD PENDING` strictly to the restored tablespace (plus any paired index/LOB tablespaces), allowing the rest of the database to remain open while requiring `TO END OF LOGS` so catalog definitions in `SYSCATSPACE` stay consistent.
 
 ---
 
@@ -304,5 +317,6 @@ db2 "SELECT TBSP_NAME, TBSP_STATE FROM TABLE(MON_GET_TABLESPACE('USERSPACE1', -2
 - [F-07: Rollforward, End-of-Logs, PIT, and Missing Logs](F-07-rollforward-end-of-logs-pit-missing-logs.md)
 
 ### Authoritative References:
-- [IBM Documentation: Table space backup and restore](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Rebuilding a database from table space backups](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: RESTORE DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-restore-database)
+- [IBM Documentation: MON_GET_TABLESPACE table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-tablespace)
+- [IBM Documentation: ROLLFORWARD DATABASE command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-rollforward-command)

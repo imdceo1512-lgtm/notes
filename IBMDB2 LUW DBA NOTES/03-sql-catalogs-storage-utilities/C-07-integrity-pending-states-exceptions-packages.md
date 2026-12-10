@@ -261,21 +261,28 @@ printf "10,1\n20,99\n" > /tmp/c_lab.del
 db2 "LOAD FROM /tmp/c_lab.del OF DEL INSERT INTO app.c_lab NONRECOVERABLE"
 db2 "SELECT TABNAME, STATUS FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' AND TABNAME='C_LAB'"
 
-# 5. Run SET INTEGRITY with exception table
+# 5. Safe Failure Drill: Run SET INTEGRITY without an exception table to observe SQL3603N rejection
+db2 "SELECT COUNT(*) FROM app.c_lab" || echo "Expected SQL0668N rc=1 (Set Integrity Pending)"
+db2 "SET INTEGRITY FOR app.c_lab IMMEDIATE CHECKED" || echo "Expected SQL3603N on orphan row (20,99)"
+
+# 6. Run SET INTEGRITY with exception table to quarantine bad rows
 db2 "SET INTEGRITY FOR app.c_lab IMMEDIATE CHECKED FOR EXCEPTION IN app.c_lab USE app.c_lab_exc"
 
-# 6. Verify valid row in c_lab and quarantined row in c_lab_exc
+# 7. Verify valid row in c_lab and quarantined row in c_lab_exc
 db2 "SELECT * FROM app.c_lab"
 db2 "SELECT cid, pid, exc_ts FROM app.c_lab_exc"
 
-# 7. Cleanup
+# 8. Cleanup / Reset: Drop lab tables, remove staging file, and terminate CLP
 db2 "DROP TABLE app.c_lab_exc"
 db2 "DROP TABLE app.c_lab"
 db2 "DROP TABLE app.p_lab"
 rm -f /tmp/c_lab.del
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Row `(10,1)` stays in `c_lab`, row `(20,99)` moves to `c_lab_exc`, and `c_lab` returns to `STATUS='N'`.
+**Expected Result:** `SET INTEGRITY` without an exception table fails with `SQL3603N` while leaving `app.c_lab` in `STATUS='C'`; re-running with `FOR EXCEPTION` keeps `(10,1)` in `c_lab`, moves `(20,99)` to `c_lab_exc`, and restores `STATUS='N'`.
+
+**Explanation:** `SET INTEGRITY ... IMMEDIATE CHECKED` aborts atomically on the first constraint violation (`SQL3603N`), whereas attaching `FOR EXCEPTION IN ... USE ...` quarantines invalid rows for audit and repair so valid batch data becomes immediately accessible.
 
 ---
 
@@ -308,5 +315,6 @@ rm -f /tmp/c_lab.del
 - [I-02: Fix Packs, Software Maintenance, and Install Copies](../09-change-upgrades-migration-architecture/I-02-fix-packs-install-copies-topology-sequencing.md)
 
 ### Authoritative References:
-- [IBM Documentation: SET INTEGRITY statement](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2rbind — Rebind all packages command](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: SET INTEGRITY statement](https://www.ibm.com/docs/en/db2/12.1?topic=statements-set-integrity)
+- [IBM Documentation: Rebinding existing packages (REBIND / db2rbind)](https://www.ibm.com/docs/en/db2/12.1?topic=command-rebinding-existing-packages-rebind)
+- [IBM Documentation: LOAD command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-load)

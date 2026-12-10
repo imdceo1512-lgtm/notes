@@ -144,12 +144,13 @@ db2 "SELECT MEMORY_SET_TYPE, MEMORY_POOL_TYPE, MEMORY_POOL_USED, MEMORY_POOL_HWM
 db2pd -db LABDB -mempools
 ```
 
-#### Step 5: Dynamic Remediation Boundary
-If a heap pool (e.g. `PCKCACHESZ` or `DBHEAP`) is exhausting space:
+#### Step 5: Rollback / Escalation Boundary
+If a heap pool (e.g., `PCKCACHESZ` or `DBHEAP`) is exhausting space, switch it to `AUTOMATIC` dynamically (and capture the prior static value first if rollback is needed):
 ```bash
 # Dynamically set pool to AUTOMATIC to allow STMM management
 db2 "UPDATE DB CFG FOR LABDB USING PCKCACHESZ AUTOMATIC IMMEDIATE"
 ```
+**Escalation Boundary:** If setting child heaps to `AUTOMATIC` still yields `SQL0973N` because `DATABASE_MEMORY` or `INSTANCE_MEMORY` is capped, or if host `vmstat` shows swapping (`so > 0`), stop raising Db2 memory limits and escalate to capacity planning/OS engineering before exceeding physical RAM.
 
 ---
 
@@ -235,21 +236,33 @@ DB20000I  The UPDATE DATABASE CONFIGURATION command completed successfully.
 # 1. Source instance profile
 . ~/sqllib/db2profile
 
-# 2. Check DBM Instance Memory setting
+# 2. Connect and capture baseline APP_CTL_HEAP_SZ
+db2 "CONNECT TO LABDB"
+OLD_APP_CTL=$(db2 -x "SELECT VALUE FROM SYSIBMADM.DBCFG WHERE NAME='app_ctl_heap_sz'")
+
+# 3. Check DBM Instance Memory setting
 db2 "GET DBM CFG" | grep -i INSTANCE_MEMORY
 
-# 3. Query active database memory pools
+# 4. Query active database memory pools
 db2 "SELECT MEMORY_POOL_TYPE, MEMORY_POOL_USED, MEMORY_POOL_HWM \
      FROM TABLE(MON_GET_MEMORY_POOL('DATABASE', -2))"
 
-# 4. Increase APP_CTL_HEAP_SZ dynamically
+# 5. Increase APP_CTL_HEAP_SZ dynamically and verify in SHOW DETAIL
 db2 "UPDATE DB CFG FOR LABDB USING APP_CTL_HEAP_SZ 2048 IMMEDIATE"
-
-# 5. Verify updated heap in SHOW DETAIL
 db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep APP_CTL_HEAP_SZ
+
+# 6. Safe Failure Drill: Attempt out-of-range value to observe SQL5130N boundary check
+db2 "UPDATE DB CFG FOR LABDB USING APP_CTL_HEAP_SZ 0 IMMEDIATE" || echo "Expected SQL5130N out-of-range guard"
+
+# 7. Cleanup / Reset: Restore original APP_CTL_HEAP_SZ, disconnect, and unset temp variable
+db2 "UPDATE DB CFG FOR LABDB USING APP_CTL_HEAP_SZ ${OLD_APP_CTL} IMMEDIATE"
+db2 "TERMINATE"
+unset OLD_APP_CTL
 ```
 
-**Expected Result:** `MON_GET_MEMORY_POOL` outputs active pools; `APP_CTL_HEAP_SZ` updates dynamically without database reactivation.
+**Expected Result:** `MON_GET_MEMORY_POOL` outputs active pools, `APP_CTL_HEAP_SZ` updates immediately without reactivation, the invalid `0` drill is safely rejected (`SQL5130N`), and cleanup restores the baseline setting.
+
+**Explanation:** `MON_GET_MEMORY_POOL` reads live shared-memory consumption without snapshot locks, while Db2 validates heap bounds before applying `IMMEDIATE` updates to prevent misconfiguration from destabilizing `DATABASE_MEMORY`.
 
 ---
 
@@ -282,5 +295,5 @@ db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep APP_CTL_HEAP_SZ
 - [H-06: Bufferpools, Sort, Package Cache, and Memory Pressure](../08-performance-concurrency-maintenance/H-06-bufferpools-sort-pckcache-memory-pressure.md)
 
 ### Authoritative References:
-- [IBM Documentation: Memory management in Db2](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Self-Tuning Memory Manager (STMM) overview](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)

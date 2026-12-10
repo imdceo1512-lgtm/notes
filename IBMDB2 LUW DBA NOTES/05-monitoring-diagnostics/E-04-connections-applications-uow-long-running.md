@@ -129,8 +129,9 @@ db2pd -db LABDB -transactions -repeat 3 5
 db2 "LIST APPLICATIONS FOR DB LABDB" | grep " 412 " || echo "Handle 412 cleared"
 ```
 
-#### Step 5: Maintenance Drain (`QUIESCE`) & Indoubt Transactions (2PC / XA)
-If you must drain all apps safely for maintenance and block reconnects:
+#### Step 5: Rollback / Escalation Boundary & Maintenance Drain (`QUIESCE`)
+- **Long Rollback Safety:** If a forced handle enters `ROLLBK` state and stays visible for minutes, **do not** run `db2stop force` or `kill -9` (that triggers full-database crash recovery for the exact same undo work); monitor `db2pd -db LABDB -transactions -repeat 5 5` until rollback finishes.
+- **Connection Pool Reconnects:** If you must drain all apps safely for maintenance and block reconnects:
 ```bash
 db2 "CONNECT TO LABDB"
 db2 "QUIESCE DATABASE IMMEDIATE FORCE CONNECTIONS"
@@ -242,11 +243,21 @@ db2 "SELECT U.APPLICATION_HANDLE, C.APPLICATION_STATE, U.UOW_LOG_SPACE_USED, U.N
 # Replace <HANDLE> with the handle observed above:
 # db2 "FORCE APPLICATION (<HANDLE>)"
 
-# Verify cleanup in Terminal 1 (will report SQL1224N connection terminated) and Terminal 2:
+# Safe Failure Drill: Attempt to force a non-existent handle and verify Terminal 1's uncommitted DDL rolled back
+db2 "FORCE APPLICATION (999999)"
+# Expect SQL0103N/warning or no-op (handle not found) without affecting active connections.
+# Once you force the real <HANDLE>, verify in Terminal 1 that SQL1224N occurred and in Terminal 2 that app.uow_test does NOT exist:
 db2 "LIST APPLICATIONS FOR DB LABDB"
+db2 "SELECT TABNAME FROM SYSCAT.TABLES WHERE TABSCHEMA='APP' AND TABNAME='UOW_TEST'"
+
+# Cleanup / Reset
+db2 "CONNECT RESET"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Session B identifies the uncommitted handle holding locks/log space; `FORCE APPLICATION` rolls back the uncommitted table creation and frees locks.
+**Expected Result:** Session B identifies the uncommitted handle holding locks/log space; `FORCE APPLICATION (<HANDLE>)` rolls back the uncommitted `app.uow_test` DDL/DML and frees locks cleanly.
+
+**Explanation:** Because Db2 DDL (`CREATE TABLE`) is transactional and Session A omitted `COMMIT` (`db2 +c`), forcing Session A rolls back both the `INSERT` and `CREATE TABLE` via undo log records and immediately releases the pinned `FirstLSN` log space.
 
 ---
 
@@ -279,5 +290,5 @@ db2 "LIST APPLICATIONS FOR DB LABDB"
 - [H-05: Locks, Deadlocks, Isolation, and Concurrency](../08-performance-concurrency-maintenance/H-05-locks-deadlocks-isolation-concurrency.md)
 
 ### Authoritative References:
-- [IBM Documentation: MON_GET_UNIT_OF_WORK table function](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: FORCE APPLICATION and QUIESCE DATABASE commands](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: FORCE APPLICATION command](https://www.ibm.com/docs/en/db2/12.1?topic=commands-force-application)
+- [IBM Documentation: db2pd — Monitor and troubleshoot Db2 database](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)

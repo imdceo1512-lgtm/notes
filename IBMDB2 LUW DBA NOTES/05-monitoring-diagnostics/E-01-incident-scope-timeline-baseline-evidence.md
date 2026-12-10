@@ -213,11 +213,20 @@ db2diag -H 24h -level "Severe,Error" > "${INC_DIR}/04_diag.txt" 2>&1
 ls -lh "${INC_DIR}"
 cat "${INC_DIR}/00_context.txt"
 
-# 5. Cleanup lab directory
+# 5. Safe Failure Drill: Run db2pd against an inactive/non-existent DB and compare local vs UTC time
+db2pd -db NONEXISTDB -applications
+TZ=America/New_York date
+date -u
+# Expect db2pd to fail cleanly without impacting LABDB, and notice local TZ vs UTC offset!
+
+# 6. Cleanup / Reset (Read-only capture lab; remove temp directory and unset variable)
 rm -rf "${INC_DIR}"
+unset INC_DIR
 ```
 
-**Expected Result:** Bundle captures cleanly in seconds with zero impact on `LABDB` availability.
+**Expected Result:** Bundle captures cleanly in seconds with zero impact on `LABDB` availability, `db2pd` handles invalid DB names safely, and cleanup leaves no temp files.
+
+**Explanation:** Capturing latch-free `db2pd` shared-memory snapshots alongside OS metrics (`vmstat`, `df`) and explicit `date -u` UTC timestamps preserves volatile incident state before any `FORCE APPLICATION` or engine restart destroys it.
 
 ---
 
@@ -249,4 +258,6 @@ rm -rf "${INC_DIR}"
 - [K-01: Incident Practicum: Log Full, Locks, Storage, and Connectivity](../11-senior-dba-capstone/K-01-incident-practicum-log-locks-storage-net.md)
 
 ### Authoritative References:
-- [IBM Documentation: Db2 MustGather and problem determination data collection](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2pd — Monitor and troubleshoot Db2 database](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)
+- [IBM Documentation: db2diag — db2diag logs analysis tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2diag-logs-analysis-tool)
+- [IBM Documentation: db2fodc — First occurrence data capture](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2fodc-first-occurrence-data-capture)

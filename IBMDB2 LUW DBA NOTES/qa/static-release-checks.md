@@ -98,9 +98,9 @@ Automated validation scripts (`validate_course.ps1`, `fix_and_build_html.ps1`, a
 - **10-Layer Template Compliance:** `68 / 68` lessons verified (`0` missing sections `## 1.`–`## 10.`).
 - **Mermaid Diagrams:** `68 / 68` lessons verified (`0` missing diagrams; `0` raw HTML tags inside Mermaid nodes).
 - **Code Fence Balance:** `89 / 89` files verified (`0` unbalanced ```` ``` ```` blocks).
-- **Link Integrity:** Converted `57` files from local `file:///` paths to GitHub-portable relative Markdown links; post-fix verification confirmed **`0` `file:///` links** and **`0` broken relative links** across all 89 files.
-- **Handwritten-Style HTML Viewer:** `html/index.html` generated with all `85` learner/index documents embedded for offline `file://` browsing. Installed Windows handwritten fonts verified in `C:\Windows\Fonts`: `segoepr.ttf` (`Segoe Print`), `Inkfree.ttf` (`Ink Free`), `comic.ttf`, `segoesc.ttf`.
-- **Target Destination & Git Status:** `Test-Path "T:\Notes\claude"` returned `False` (the `T:` drive is not mounted/writable in this environment), so the complete Git-ready package and ZIP archive were built in `C:\Users\HP\.gemini\antigravity\scratch\` without modifying any unrelated repositories.
+- **Link Integrity:** Verified **`0` `file:///` links** and **`0` broken relative links** across all 89 Markdown files, plus **`0` broken lesson hrefs** across all 68 search cards in root `index.html`.
+- **Handwritten-Style HTML Viewer:** `html/index.html` generated with all `85` learner/index documents embedded for offline `file://` browsing and offline SVG Mermaid rendering (`html/mermaid.min.js`). Installed Windows handwritten fonts verified in `C:\Windows\Fonts`: `segoepr.ttf` (`Segoe Print`), `Inkfree.ttf` (`Ink Free`), `comic.ttf`, `segoesc.ttf` (with `Patrick Hand` progressive webfont fallback for non-Windows web browsers).
+- **Target Destination & Git Status:** Synced cleanly into `T:\Notes\IBMDB2 LUW DBA NOTES` (folder-only, no root `.zip` archive tracked) without nested `.git` directories and while preserving all unrelated repository content (`JFS Notes`, root `index.html`, `README.md`, and Git configuration).
 
 ## 6. Artifact & Packaging Separation
 

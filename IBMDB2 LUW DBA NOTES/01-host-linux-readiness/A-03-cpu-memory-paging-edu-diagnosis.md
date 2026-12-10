@@ -133,12 +133,13 @@ su - db2inst1 -c "db2pd -edus" | grep -E "EDU ID|TID|db2agent"
 su - db2inst1 -c "db2pd -agents" | grep "<EDUID>"
 ```
 
-#### Step 5: Rollback / Intervention Boundary
-If the query cannot be tuned online and is causing a cluster-wide denial of service:
+#### Step 5: Rollback / Escalation Boundary
+This diagnostic workflow is read-only until you intervene on a session. If a single runaway query is saturating CPU and cannot wait for tuning, disconnect only that application handle:
 ```bash
 # Safely disconnect the single offending application handle
 su - db2inst1 -c "db2 'FORCE APPLICATION (<AppHandle>)'"
 ```
+**Escalation Boundary:** Never `kill -9` an individual `db2agent` TID or `db2sysc` (which crashes the entire instance and forces crash recovery). If OS swapping (`so > 0`) or OOM risk persists across the host after forcing rogue handles, capture `vmstat 1 5` and `free -m` and escalate to infrastructure/capacity engineering to add RAM or lower `INSTANCE_MEMORY`.
 
 ---
 
@@ -243,15 +244,29 @@ ps -T -p $(pgrep -o db2sysc) -o pid,tid,class,rtprio,comm | head -n 10
 # 3. Dump Db2 internal EDU table
 db2pd -edus
 
-# 4. Check THP status
+# 4. Check THP status and swappiness
 cat /sys/kernel/mm/transparent_hugepage/enabled
-
-# 5. Failure Drill: Inspect memory exhaustion risk
-free -m
 cat /proc/sys/vm/swappiness
+
+# 5. Safe Failure Drill: Simulate a traceable long-running session and verify EDU-to-handle correlation
+db2 "CONNECT TO LABDB"
+db2 "CALL DBMS_ALERT.WAITONE('LAB_DRILL_EVT', ?, ?, 30)" >/dev/null 2>&1 &
+DRILL_BG_PID=$!
+sleep 1
+TEST_HANDLE=$(db2 -x "SELECT APPLICATION_HANDLE FROM TABLE(MON_GET_CONNECTION(NULL, -2)) WHERE APPLICATION_NAME LIKE 'db2bp%' FETCH FIRST 1 ROWS ONLY")
+echo "Target Handle: ${TEST_HANDLE}"
+db2pd -agents | grep -E "AppHandl|${TEST_HANDLE}"
+db2 "FORCE APPLICATION (${TEST_HANDLE})"
+wait ${DRILL_BG_PID} 2>/dev/null
+
+# 6. Cleanup / Reset: Read-only host audit; close CLP backend and clear temp shell vars
+db2 "TERMINATE"
+unset DRILL_BG_PID TEST_HANDLE
 ```
 
-**Expected Result:** Every active TID in `ps -T` corresponds to an EDU in `db2pd -edus`; THP reports `[never]`.
+**Expected Result:** Every active TID in `ps -T` maps to an EDU in `db2pd -edus`, THP reports `[never]`, and forcing the drill `AppHandle` terminates only the test session without affecting `db2sysc`.
+
+**Explanation:** Correlating OS Thread IDs (`ps -T` / `top -H`) with `db2pd -edus` and `db2pd -agents` pinpoints the exact Db2 `APPLICATION_HANDLE` responsible for CPU consumption so you can isolate and force a single rogue connection safely.
 
 ---
 
@@ -285,5 +300,6 @@ cat /proc/sys/vm/swappiness
 - [E-04: Connections, Applications, and Long-Running Work](../05-monitoring-diagnostics/E-04-connections-applications-uow-long-running.md)
 
 ### Authoritative References:
-- [IBM Documentation: Engine dispatchable units (EDUs)](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Installation prerequisites for Db2 database servers (Linux and UNIX)](https://www.ibm.com/docs/en/db2/12.1?topic=installation-prerequisites-database-server-linux-unix)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)
 - [IBM Support: Disabling Transparent HugePages for Db2 on Linux](https://www.ibm.com/support/pages/node/628173)

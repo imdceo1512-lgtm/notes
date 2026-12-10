@@ -151,11 +151,13 @@ db2 "SELECT EVENT_ID, EVENT_TIMESTAMP, EVENT_TYPE, PARTICIPANT_NO, APPLICATION_H
      FROM LOCK_PARTICIPANTS ORDER BY EVENT_TIMESTAMP DESC FETCH FIRST 10 ROWS ONLY"
 ```
 
-#### Step 5: Deactivation & Cleanup Boundary
+#### Step 5: Rollback / Deactivation & Cleanup Boundary
+If an event monitor generates excessive disk growth or I/O overhead, deactivate it immediately (`STATE = 0`) before dropping it or pruning target tables:
 ```bash
 db2 "SET EVENT MONITOR ev_lock STATE = 0"
 db2 "DROP EVENT MONITOR ev_lock"
 ```
+*(Revert `MON_DEADLOCK`/`MON_LOCKTIMEOUT` if needed, and drop `ts_evmon` once forensic tables are no longer required.)*
 
 ---
 
@@ -251,16 +253,25 @@ db2 "SELECT EVMONNAME, EVMONSTATE FROM SYSCAT.EVENTMONITORS WHERE EVMONNAME='EV_
 db2 "FLUSH EVENT MONITOR ev_lab_lock BUFFER"
 db2 "CALL SYSPROC.EVMON_FORMAT_UE_TO_TABLES('LOCKING', NULL, NULL, NULL, NULL, NULL, NULL, -1, 'SELECT * FROM app.ue_lab_lock')"
 
-# 6. Cleanup
+# 6. Safe Failure Drill: Attempt to DROP an active event monitor (STATE = 1)
+db2 "DROP EVENT MONITOR ev_lab_lock"
+# Expect an error because the monitor is still active (STATE = 1) and must be stopped first!
+
+# 7. Cleanup / Reset
 db2 "SET EVENT MONITOR ev_lab_lock STATE = 0"
 db2 "DROP EVENT MONITOR ev_lab_lock"
 db2 "DROP TABLE app.ue_lab_lock"
 db2 "DROP TABLE LOCK_EVENT"
 db2 "DROP TABLE LOCK_PARTICIPANTS"
 db2 "DROP TABLE LOCK_PARTICIPANT_ACTIVITIES"
+db2 "UPDATE DB CFG FOR LABDB USING MON_DEADLOCK WITHOUT_HIST MON_LOCKTIMEOUT NONE IMMEDIATE"
+db2 "CONNECT RESET"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Monitor activates, flushes, formats schema cleanly, and all test objects are removed.
+**Expected Result:** Monitor activates, flushes, formats schema cleanly, refuses `DROP` while active (`STATE = 1`), and all test objects and triggers are cleaned up after `STATE = 0`.
+
+**Explanation:** Unformatted Event (UE) tables capture binary lock/deadlock telemetry asynchronously with minimal overhead, while `EVMON_FORMAT_UE_TO_TABLES` converts them on demand into relational tables; Db2 blocks dropping a running monitor until `STATE = 0` flushes and closes it cleanly.
 
 ---
 
@@ -293,5 +304,5 @@ db2 "DROP TABLE LOCK_PARTICIPANT_ACTIVITIES"
 - [H-07: Workload Management, I/O, and Utility Contention](../08-performance-concurrency-maintenance/H-07-wlm-io-utility-contention-maintenance.md)
 
 ### Authoritative References:
-- [IBM Documentation: Event monitors overview and CREATE EVENT MONITOR](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: EVMON_FORMAT_UE_TO_TABLES stored procedure](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: CREATE EVENT MONITOR statement](https://www.ibm.com/docs/en/db2/12.1?topic=statements-create-event-monitor)
+- [IBM Documentation: MON_LOCKWAITS administrative view / MON_GET_LOCKWAITS](https://www.ibm.com/docs/en/db2/12.1?topic=views-lockwaits)

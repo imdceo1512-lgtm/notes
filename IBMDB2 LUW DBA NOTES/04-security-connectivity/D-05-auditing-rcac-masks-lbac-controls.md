@@ -136,6 +136,14 @@ db2 "SELECT AUDITPOLICYNAME, SECMAINTSTATUS, CHECKINGSTATUS FROM SYSCAT.AUDITPOL
 ls -lh /tmp/audit_out/
 ```
 
+#### Step 4: Rollback / Escalation Boundary
+If auditing generates excessive I/O or disk growth in `auditdata`:
+```bash
+db2 "AUDIT TABLE app.employees REMOVE POLICY"
+db2 "AUDIT DATABASE REMOVE POLICY"
+```
+*(Escalate to Security/Compliance officers before removing `SECMAINT` or `CHECKING` audit policies in regulated environments.)*
+
 ---
 
 ### Branch 2: Implement RCAC Row Permission and Column Mask
@@ -298,15 +306,24 @@ db2 "SELECT * FROM app.emp_lab"
 db2 "CREATE AUDIT POLICY lab_pol CATEGORIES SECMAINT STATUS BOTH ERROR TYPE AUDIT"
 db2 "SELECT AUDITPOLICYNAME FROM SYSCAT.AUDITPOLICIES WHERE AUDITPOLICYNAME='LAB_POL'"
 
-# 5. Cleanup
-db2 "ALTER TABLE app.emp_lab DEACTIVATE COLUMN ACCESS CONTROL"
+# 5. Safe Failure Drill: Activate ROW ACCESS CONTROL with no PERMISSION (implicit DENY ALL)
+db2 "ALTER TABLE app.emp_lab ACTIVATE ROW ACCESS CONTROL"
+db2 "SELECT COUNT(*) AS VISIBLE_ROWS FROM app.emp_lab"
+# Expect VISIBLE_ROWS = 0 (default DENY ALL when no enabled CREATE PERMISSION exists)!
+
+# 6. Cleanup / Reset
+db2 "ALTER TABLE app.emp_lab DEACTIVATE ROW ACCESS CONTROL DEACTIVATE COLUMN ACCESS CONTROL"
 db2 "DROP MASK app.m_lab_ssn"
 db2 "DROP TABLE app.emp_lab"
 db2 "DROP ROLE lab_pii_view"
 db2 "DROP AUDIT POLICY lab_pol"
+db2 "CONNECT RESET"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** Query displays `XXX-XX-3333` when role is absent; audit policy registers in `SYSCAT.AUDITPOLICIES`.
+**Expected Result:** Query displays `XXX-XX-3333` when role is absent, activating row access control without a `PERMISSION` returns `0` rows, audit policy registers in `SYSCAT.AUDITPOLICIES`, and cleanup removes all test objects.
+
+**Explanation:** Column masks rewrite sensitive values directly inside the SQL engine regardless of user authority, while activating row access control without an explicit `CREATE PERMISSION` enforces an unbypassable default `DENY ALL` (`WHERE 1=0`) predicate.
 
 ---
 
@@ -340,5 +357,6 @@ db2 "DROP AUDIT POLICY lab_pol"
 - [D-06: Layer-by-Layer Security and Connectivity Diagnosis](D-06-layered-security-connectivity-diagnosis.md)
 
 ### Authoritative References:
-- [IBM Documentation: Row and column access control (RCAC)](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Db2 audit facility (db2audit) and AUDIT statement](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Row and column access control (RCAC)](https://www.ibm.com/docs/en/db2/12.1?topic=security-row-column-access-control-rcac)
+- [IBM Documentation: db2audit — Audit facility administrator tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2audit-audit-facility-administrator-tool)
+- [IBM Documentation: LBAC security policies](https://www.ibm.com/docs/en/db2/12.1?topic=control-lbac-security-policies)

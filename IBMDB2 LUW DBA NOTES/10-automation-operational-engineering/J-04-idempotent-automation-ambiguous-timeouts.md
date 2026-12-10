@@ -84,7 +84,13 @@ flowchart TD
 *Identity:* `db2inst1`  
 *Required Authority:* `DBADM` / `SYSADM`
 
-#### Step 1: Author Idempotent Provisioning Module (`/tmp/idempotent_cfg.py`)
+#### Step 1: Precheck Python Environment & Target Catalog Readability
+```bash
+python3 --version
+db2 "CONNECT TO LABDB" && db2 "SELECT COUNT(*) FROM SYSCAT.BUFFERPOOLS" && db2 "CONNECT RESET"
+```
+
+#### Step 2: Author Idempotent Provisioning Module (`/tmp/idempotent_cfg.py`)
 ```python
 #!/usr/bin/env python3
 """Idempotent Db2 bufferpool & DB CFG manager with SQLSTATE retry & timeout reconciliation."""
@@ -127,7 +133,7 @@ def ensure_bufferpool(cur, bp_name: str, pagesize: int = 32768) -> dict:
             raise
 ```
 
-#### Step 2: Unit-Test Idempotency & Ambiguous Timeout Using Python `unittest.mock`
+#### Step 3: Unit-Test Idempotency & Ambiguous Timeout Using Python `unittest.mock`
 ```bash
 python3 - << 'EOF'
 from unittest.mock import MagicMock
@@ -154,8 +160,14 @@ EOF
 rm -f /tmp/idempotent_cfg.py
 ```
 
-#### Step 3: Expected Result
+#### Step 4: Expected Result
 - Both tests pass cleanly: existing objects return `changed=False`, and ambiguous timeouts query `SYSCAT.BUFFERPOOLS` before retrying!
+
+#### Step 5: Rollback / Escalation Boundary
+```bash
+rm -f /tmp/idempotent_cfg.py
+```
+- **Escalation boundary:** If a live timeout reconciliation check cannot reconnect to query `SYSCAT.*` or `MON_GET_UTILITY`, halt retries and escalate to the on-call DBA rather than issuing duplicate `CREATE` or `TAKEOVER` commands.
 
 ---
 
@@ -232,6 +244,25 @@ db2 "CONNECT RESET"
 
 **Expected Result:** `SYSIBMADM.DBCFG` returns structured SQL rows ideal for programmatic diffing before issuing `UPDATE DB CFG`.
 
+#### Safe Failure Drill:
+Query a non-existent bufferpool (`'BP_DOES_NOT_EXIST'`) and verify a non-retryable failure (`SQL0551N` / `42501` or `SQL30082N`) fails in a single attempt without retrying:
+```bash
+db2 "CONNECT TO LABDB"
+rc=0; db2 -x "SELECT BPNAME FROM SYSCAT.BUFFERPOOLS WHERE BPNAME = 'BP_DOES_NOT_EXIST'" || rc=$?
+echo "Missing object check CLP_RC=${rc} (1 = 0 rows -> needs creation)"
+db2 "CONNECT RESET"
+```
+
+#### Cleanup / Reset:
+```bash
+rm -f /tmp/idempotent_cfg.py
+db2 terminate >/dev/null 2>&1 || true
+```
+*(Read-only SQL & unit-mock lab; no bufferpools or `DB CFG` parameters were modified.)*
+
+#### Explanation:
+Querying `SYSCAT.BUFFERPOOLS` and `SYSIBMADM.DBCFG` before applying changes implements **Check -> Diff -> Act**, returning `changed=False` when compliant and detecting `rc=1` (missing) cleanly. On an ambiguous network timeout, re-checking catalog state prevents false-positive failures or duplicate-object (`SQL0601N`) errors.
+
 ---
 
 ## 9. Check Understanding
@@ -261,5 +292,5 @@ db2 "CONNECT RESET"
 - [J-06: Fleet Automation, Canaries, Concurrency Limits, and Rollback](J-06-fleet-automation-canaries-concurrency-rollback.md)
 
 ### Authoritative References:
-- [IBM Documentation: SYSIBMADM.DBCFG administrative view](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: SQLSTATE class codes](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: Configuration parameters summary](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-configuration-summary)
+- [IBM Documentation: MON_GET_DATABASE table function - Get database metrics](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)

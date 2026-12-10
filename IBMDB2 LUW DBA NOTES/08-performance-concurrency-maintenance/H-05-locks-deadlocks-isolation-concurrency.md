@@ -151,6 +151,11 @@ db2 "SELECT DISTINCT HLD_APPLICATION_HANDLE AS ROOT_HOLDER \
      WHERE HLD_APPLICATION_HANDLE NOT IN (SELECT REQ_APPLICATION_HANDLE FROM TABLE(MON_GET_LOCKWAITS(NULL, -2)))"
 ```
 
+#### Step 5: Rollback / Escalation Boundary
+- Record original `LOCKTIMEOUT`, `LOCKLIST`, `MAXLOCKS`, and `CUR_COMMIT` values (Step 1) before applying changes.
+- **Rollback:** Revert `LOCKTIMEOUT`, `LOCKLIST`, or `MAXLOCKS` via `UPDATE DB CFG FOR LABDB USING ... IMMEDIATE` (or during maintenance if `CUR_COMMIT` requires reactivation).
+- **Escalation Boundary:** Never force waiters or blindly force a massive long-running batch Root Holder without estimating its `ROLLBACK` duration (`MON_GET_UNIT_OF_WORK` / `UOW_LOG_SPACE_USED`)—forcing a huge uncommitted UOW can stall the database even longer during rollback; escalate to the application owner first.
+
 ---
 
 ## 6. Worked Example
@@ -247,6 +252,15 @@ db2 "SELECT HLD_APPLICATION_HANDLE, REQ_APPLICATION_HANDLE, LOCK_OBJECT_TYPE, LO
 
 **Expected Result:** Terminal 3 catches the exact `HLD_APPLICATION_HANDLE`, `REQ_APPLICATION_HANDLE`, `ROW`, `X`, and requested `X`/`U` mode; committing Terminal 1 immediately unblocks Terminal 2.
 
+#### Safe Failure Drill:
+- Keep Terminal 1 uncommitted past `LOCKTIMEOUT` (or set a short session timeout in Terminal 2 with `db2 "SET CURRENT LOCK TIMEOUT 5"` before running the `UPDATE`) to observe Terminal 2 fail cleanly with `SQL0911N` reason code `68` instead of hanging indefinitely—then verify `LOCK_TIMEOUTS` incremented in `MON_GET_DATABASE(-2)`.
+
+#### Cleanup / Reset:
+- Commit or roll back Terminal 1 (`db2 +c "COMMIT"`), reset any session lock timeout (`db2 "SET CURRENT LOCK TIMEOUT NULL"`), drop the lab table (`db2 "DROP TABLE app.lock_lab"`), and run `db2 "CONNECT RESET"` in all terminals.
+
+#### Explanation:
+- Tracing `HLD_APPLICATION_HANDLE` in `MON_GET_LOCKWAITS` pinpoints the single Root Holder at the head of a blocking chain, while bounded `LOCKTIMEOUT` prevents indefinite connection-pool stalls.
+
 ---
 
 ## 9. Check Understanding
@@ -277,4 +291,5 @@ db2 "SELECT HLD_APPLICATION_HANDLE, REQ_APPLICATION_HANDLE, LOCK_OBJECT_TYPE, LO
 - [E-05: Event-Monitor Families (LOCKING UE Tables)](../05-monitoring-diagnostics/E-05-event-monitors-targets-lifecycle-ue.md)
 
 ### Authoritative References:
-- [IBM Documentation: Lock modes, escalation, and MON_GET_LOCKWAITS](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: MON_GET_LOCKWAITS administrative view / table function](https://www.ibm.com/docs/en/db2/12.1?topic=views-lockwaits)
+- [IBM Documentation: locktimeout configuration parameter](https://www.ibm.com/docs/en/db2/12.1?topic=parameters-locktimeout)

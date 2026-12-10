@@ -260,7 +260,7 @@ Max open files            65536                65536                files
 # 1. Audit current limits for db2inst1
 su - db2inst1 -c "ulimit -n"
 
-# 2. Failure Drill: Temporarily inject low file descriptor limit (1024)
+# 2. Safe Failure Drill: Temporarily inject low file descriptor limit (1024)
 sudo bash -c 'echo "db2inst1 soft nofile 1024" > /etc/security/limits.d/99-test.conf'
 sudo bash -c 'echo "db2inst1 hard nofile 1024" >> /etc/security/limits.d/99-test.conf'
 
@@ -268,12 +268,14 @@ sudo bash -c 'echo "db2inst1 hard nofile 1024" >> /etc/security/limits.d/99-test
 su - db2inst1 -c "ulimit -n"
 # Output will display 1024
 
-# 4. Cleanup & Remediation: Remove test override and enforce production standard
+# 4. Cleanup / Reset: Remove test override and enforce production standard
 sudo rm -f /etc/security/limits.d/99-test.conf
 su - db2inst1 -c "ulimit -n"
 ```
 
-**Expected Result:** The temporary limit drops file descriptors to 1024; removing the test file restores the production threshold of 65536.
+**Expected Result:** The temporary limit drops file descriptors to `1024`; removing `/etc/security/limits.d/99-test.conf` restores the production threshold of `65536`.
+
+**Explanation:** Interactive login shells (`su - db2inst1`) read `/etc/security/limits.d/` via `pam_limits.so`, so a stray low limit immediately degrades `ulimit -n` and risks `SQL1042C`. By contrast, `systemd`-managed services bypass PAM and require `LimitNOFILE=65536` in unit overrides.
 
 ---
 
@@ -306,5 +308,5 @@ su - db2inst1 -c "ulimit -n"
 - [B-02: Installation Copies, Licensing, and Instance Lifecycle](../02-db2-foundations-architecture/B-02-install-copies-licensing-instance-lifecycle.md)
 
 ### Authoritative References:
-- [IBM Documentation: Linux user and group requirements for Db2](https://www.ibm.com/docs/en/db2/12.1)
-- [systemd.exec — Execution environment configuration](https://www.freedesktop.org/software/systemd/man/systemd.exec.html)
+- [IBM Documentation: Installation prerequisites for Db2 database servers (Linux and UNIX)](https://www.ibm.com/docs/en/db2/12.1?topic=installation-prerequisites-database-server-linux-unix)
+- [systemd.exec — Execution environment configuration (LimitNOFILE)](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html)

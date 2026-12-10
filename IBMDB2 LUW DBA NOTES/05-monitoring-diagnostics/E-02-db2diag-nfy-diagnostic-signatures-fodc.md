@@ -120,6 +120,13 @@ db2diag -H 24h -g "sqlcode:=-964"
 db2 "GET DBM CFG SHOW DETAIL" | grep -i DIAGSIZE
 ```
 
+#### Step 4: Rollback / Escalation Boundary
+If `DIAGLEVEL` was temporarily raised to `4` for debugging, revert immediately once the error reproduces:
+```bash
+db2 "UPDATE DBM CFG USING DIAGLEVEL 3 IMMEDIATE"
+```
+*(Changing `DIAGSIZE` back to another size requires a scheduled `db2stop`/`db2start` if switching between rotating and single-file modes; escalate to IBM Support with `db2support` / `db2fodc` if traps or hangs persist.)*
+
 ---
 
 ### Branch 2: Trigger Manual `db2fodc` Collection for Performance Degradation
@@ -246,12 +253,23 @@ tail -n 20 ~/sqllib/db2dump/${DB2INSTANCE}.nfy
 # 3. Filter db2diag for Errors/Warnings in last 24 hours
 db2diag -H 24h -level "Severe,Error,Warning" | head -n 40
 
-# 4. Safe Log Rotation Demo (Archives db2diag.log cleanly without losing inode)
+# 4. Safe Failure Drill: Filter for a non-existent SQLCODE and compare grep vs db2diag stanza integrity
+db2diag -H 24h -g "sqlcode:=-99999"
+grep -i "Error" ~/sqllib/db2dump/db2diag.log | head -n 5
+# Notice db2diag returns zero false matches cleanly, whereas single-line grep strips timestamps, EDUID, and ZRC context!
+
+# 5. Safe Log Rotation Demo (Archives db2diag.log cleanly without losing inode)
 db2diag -A
 ls -lh ~/sqllib/db2dump/db2diag*
+
+# 6. Cleanup / Reset (Read-only queries; optionally remove the empty test archive if DIAGPATH space is tight)
+# Inspect archived filename first, then remove only if unneeded in lab:
+ls -lh ~/sqllib/db2dump/db2diag.log_*
 ```
 
-**Expected Result:** `db2diag -A` renames the active log with a timestamp and starts a fresh `db2diag.log` cleanly.
+**Expected Result:** `db2diag -A` renames the active log with a timestamp and starts a fresh `db2diag.log` cleanly while preserving open file handles.
+
+**Explanation:** Unlike `rm` (which leaves `db2sysc` writing to an unlinked inode) or `grep` (which fragments multi-line stanzas), `db2diag` parses complete structured records and `-A` rotates the active log safely without downtime.
 
 ---
 
@@ -284,5 +302,5 @@ ls -lh ~/sqllib/db2dump/db2diag*
 - [K-01: Incident Practicum: Log Full, Locks, Storage, and Connectivity](../11-senior-dba-capstone/K-01-incident-practicum-log-locks-storage-net.md)
 
 ### Authoritative References:
-- [IBM Documentation: db2diag — db2diag logs analysis tool](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: db2fodc — First occurrence data collection command](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2diag — db2diag logs analysis tool](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2diag-logs-analysis-tool)
+- [IBM Documentation: db2fodc — First occurrence data capture](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2fodc-first-occurrence-data-capture)

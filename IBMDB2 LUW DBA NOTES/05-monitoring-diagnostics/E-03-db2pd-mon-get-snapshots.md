@@ -132,6 +132,10 @@ db2 "SELECT A.APPLICATION_HANDLE, C.CLIENT_APPLNAME, A.ACTIVITY_STATE, \
 #### Step 4: Postcheck Verification
 Cross-check that `AppHandl` in `db2pd -applications` matches `APPLICATION_HANDLE` in `MON_GET_CONNECTION`.
 
+#### Step 5: Escalation / Stop Boundary
+- If `MON_GET_*` hangs or fails with `SQL1224N` (agent exhaustion or latch hang), **stop** running SQL monitoring queries immediately so you do not consume more `db2agent` slots.
+- Switch exclusively to latch-free `db2pd -edus -latches -wlocks` and capture `db2fodc -hang` before issuing `FORCE APPLICATION` or escalating to `db2stop force`.
+
 ---
 
 ## 6. Worked Example
@@ -217,11 +221,19 @@ db2 "SELECT APPLICATION_HANDLE, APPLICATION_NAME, CLIENT_IDLE_TIME, TOTAL_CPU_TI
 # 4. Inspect repeating db2pd log stats (2s interval, 2 iterations)
 db2pd -db LABDB -logs -repeat 2 2
 
-# 5. Disconnect cleanly
+# 5. Safe Failure Drill: Contrast legacy snapshot switches vs db2pd without SQL connection
+db2 "CONNECT RESET"
+db2 "SELECT COUNT(*) FROM TABLE(MON_GET_CONNECTION(NULL, -2))"
+# Expect SQL1024N (no DB connection), whereas db2pd still reads shared memory cleanly:
+db2pd -db LABDB -applications
+
+# 6. Cleanup / Reset (Read-only lab; reset CLP state)
 db2 "TERMINATE"
 ```
 
-**Expected Result:** Both `db2pd` and `MON_GET_CONNECTION` display the active CLP connection handle identically.
+**Expected Result:** Both `db2pd` and `MON_GET_CONNECTION` display the active CLP connection handle identically when connected, and `db2pd` continues working even when no SQL connection is active.
+
+**Explanation:** `MON_GET_*` requires an active SQL connection and available `db2agent`, whereas `db2pd` reads `db2sysc` shared memory directly without locks or SQL agents—making `db2pd` essential during connection exhaustion or engine hangs.
 
 ---
 
@@ -254,5 +266,6 @@ db2 "TERMINATE"
 - [E-04: Connections, Applications, Agents, and Long-Running Work](E-04-connections-applications-uow-long-running.md)
 
 ### Authoritative References:
-- [IBM Documentation: db2pd — Monitor and troubleshoot Db2 database command](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Monitoring table functions (MON_GET_*)](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: db2pd — Monitor and troubleshoot Db2 database](https://www.ibm.com/docs/en/db2/12.1?topic=commands-db2pd-monitor-troubleshoot-database)
+- [IBM Documentation: MON_GET_DATABASE table function](https://www.ibm.com/docs/en/db2/12.1?topic=routines-mon_get_database-table-function-get-database-metrics)
+- [IBM Documentation: MON_LOCKWAITS administrative view / MON_GET_LOCKWAITS](https://www.ibm.com/docs/en/db2/12.1?topic=views-lockwaits)

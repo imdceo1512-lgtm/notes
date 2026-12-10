@@ -153,7 +153,7 @@ db2 "SELECT TBSP_NAME, TBSP_TOTAL_PAGES, TBSP_USED_PAGES, TBSP_FREE_PAGES \
      FROM TABLE(MON_GET_TABLESPACE('TS_SALES', -2))"
 ```
 
-#### Step 5: Online Table Relocation (`SYSPROC.ADMIN_MOVE_TABLE`) & Cleanup Boundary
+#### Step 5: Rollback / Escalation Boundary & Online Table Relocation (`SYSPROC.ADMIN_MOVE_TABLE`)
 To move a live OLTP table cleanly from `USERSPACE1` to `ts_sales` (or convert to `COMPRESS YES ADAPTIVE` / range-partitioned) **with zero downtime**, use **`SYSPROC.ADMIN_MOVE_TABLE`** (`INIT` -> `COPY` -> `REPLAY` -> `SWAP`):
 ```bash
 # Move app.orders online into ts_sales (or use 'MOVE' for automated 4-phase execution)
@@ -162,13 +162,16 @@ db2 "CALL SYSPROC.ADMIN_MOVE_TABLE('APP', 'ORDERS', 'TS_SALES', 'TS_SALES', 'TS_
 # Inspect move status in SYSTOOLS.ADMIN_MOVE_TABLE
 db2 "SELECT KEY, VALUE FROM SYSTOOLS.ADMIN_MOVE_TABLE WHERE TABNAME='ORDERS'"
 ```
-*(If a move stalls before `SWAP`, run `'CANCEL'` safely; once `'SWAP'` completes, the original table is swapped cleanly.)*
-
-If the tablespace itself must be removed:
+If the scratch tablespace itself must be removed:
 ```bash
 db2 "DROP TABLESPACE ts_sales"
 db2 "DROP STOGROUP sg_fast"
 ```
+
+**Rollback / Escalation Boundary:**
+- **`LOWER HIGH WATER MARK` / `REDUCE MAX`:** Container truncation via `REDUCE MAX` physically returns extents to the OS immediately (reversing it requires `AUTORESIZE` growth or `ALTER TABLESPACE ... EXTEND`). If `REDUCE MAX` fails with `SQL1544N` because an extent is pinned at the HWM, do **not** truncate container files at the OS level; escalate to `db2pd -tablespaces -hwm` and `REORG TABLE` / `REORG INDEXES` on the blocking object.
+- **`DROP TABLESPACE` / `DROP STOGROUP`:** `DROP TABLESPACE` is **irreversible** without a database/tablespace backup restore and fails (`SQL0282N`) if dependent tables remain inside it. Never drop `SYSCATSPACE` or the sole temporary tablespace, and verify backups before dropping any non-scratch tablespace.
+- **`ADMIN_MOVE_TABLE`:** If a move stalls before `SWAP`, run `'CANCEL'` safely to clean up staging objects; once `'SWAP'` completes, the swap is permanent.
 
 ---
 
@@ -285,17 +288,28 @@ db2 "COMMIT"
 # 4. Check initial HWM
 db2 "SELECT TBSP_NAME, TBSP_TOTAL_PAGES, TBSP_PAGE_TOP FROM TABLE(MON_GET_TABLESPACE('TS_LAB', -2))"
 
-# 5. Delete data and execute space reclamation
+# 5. Safe Failure Drill: Delete rows and attempt REDUCE MAX before lowering HWM
 db2 "DELETE FROM app.lab_data"
 db2 "COMMIT"
+db2 "ALTER TABLESPACE ts_lab REDUCE MAX" || echo "Observe zero reduction or SQL1544N while HWM remains high"
+
+# 6. Lower HWM and reclaim space with REDUCE MAX
 db2 "ALTER TABLESPACE ts_lab LOWER HIGH WATER MARK"
 db2 "ALTER TABLESPACE ts_lab REDUCE MAX"
 
-# 6. Verify reclaimed pages
+# 7. Verify reclaimed pages
 db2 "SELECT TBSP_NAME, TBSP_TOTAL_PAGES, TBSP_PAGE_TOP FROM TABLE(MON_GET_TABLESPACE('TS_LAB', -2))"
+
+# 8. Cleanup / Reset: Drop lab table, tablespace, and storage group
+db2 "DROP TABLE app.lab_data"
+db2 "DROP TABLESPACE ts_lab"
+db2 "DROP STOGROUP sg_lab"
+db2 "TERMINATE"
 ```
 
-**Expected Result:** `TBSP_TOTAL_PAGES` shrinks substantially following `LOWER HIGH WATER MARK` and `REDUCE MAX`.
+**Expected Result:** Running `REDUCE MAX` before lowering HWM cannot reclaim pages locked below `TBSP_PAGE_TOP`; `LOWER HIGH WATER MARK` followed by `REDUCE MAX` shrinks `TBSP_TOTAL_PAGES`, and cleanup removes all lab storage objects.
+
+**Explanation:** `DELETE` frees pages inside extents without lowering the High Water Mark (`TBSP_PAGE_TOP`). `LOWER HIGH WATER MARK` compacts upper extents downward so `REDUCE MAX` can safely truncate the physical container files.
 
 ---
 
@@ -329,5 +343,5 @@ db2 "SELECT TBSP_NAME, TBSP_TOTAL_PAGES, TBSP_PAGE_TOP FROM TABLE(MON_GET_TABLES
 - [C-06: RUNSTATS, REORGCHK, Table and Index REORG](C-06-runstats-reorgchk-table-index-reorg.md)
 
 ### Authoritative References:
-- [IBM Documentation: Automatic storage table spaces](https://www.ibm.com/docs/en/db2/12.1)
-- [IBM Documentation: Reclaiming storage in automatic storage table spaces](https://www.ibm.com/docs/en/db2/12.1)
+- [IBM Documentation: CREATE TABLESPACE statement](https://www.ibm.com/docs/en/db2/12.1?topic=statements-create-tablespace)
+- [IBM Documentation: MON_GET_TABLESPACE table function](https://www.ibm.com/docs/en/db2/12.1?topic=functions-mon-get-tablespace)
