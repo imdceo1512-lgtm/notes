@@ -344,12 +344,12 @@ function renderMarkdown(md, currentRel) {
 function buildNav(filter = '') {
   const nav = document.getElementById('navList');
   nav.innerHTML = '';
-  const terms = filter.toLocaleLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(/\s+/).filter(Boolean);
-  const status = document.getElementById("searchStatus");
+  const terms = filter.toLocaleLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  const status = document.getElementById('searchStatus');
   let matches = 0;
   let lastGroup = '';
   docs.forEach(d => {
-    const haystack = (d.title + " " + d.group + " " + d.md).toLocaleLowerCase().normalize("NFKD");
+    const haystack = (d.title + ' ' + d.group + ' ' + d.md).toLocaleLowerCase().normalize('NFKD');
     if (terms.length && !terms.every(term => haystack.includes(term))) return;
     matches++;
     if (d.group !== lastGroup) {
@@ -366,9 +366,8 @@ function buildNav(filter = '') {
     a.onclick = () => openDoc(d.rel);
     nav.appendChild(a);
   });
-  if (status) status.textContent = terms.length ? (matches ? `${matches} matching lesson or reference${matches === 1 ? "" : "s"}` : "No matching lessons or references found.") : `${docs.length} lessons and reference pages available`;
+  if (status) status.textContent = terms.length ? (matches ? `${matches} matching lesson or reference${matches === 1 ? '' : 's'}` : 'No matching lessons or references found.') : `${docs.length} lessons and reference pages available`;
 }
-
 function openDoc(rel) {
   const doc = byRel[rel] || docs[0];
   document.getElementById('content').innerHTML = renderMarkdown(doc.md, doc.rel);
