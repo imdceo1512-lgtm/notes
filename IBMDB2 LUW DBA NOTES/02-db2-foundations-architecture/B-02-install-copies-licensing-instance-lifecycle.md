@@ -52,7 +52,7 @@ stateDiagram-v2
 
 ### Critical Architectural Nuances:
 1. **Multi-Copy Architecture (`db2ls`):** Enterprise servers can host Db2 11.5 and Db2 12.1 concurrently in different directories (e.g., `/opt/ibm/db2/V11.5` and `/opt/ibm/db2/V12.1`). The global registry `/usr/local/bin/db2ls` tracks all installed copies, fix pack levels, and installation paths.
-2. **License Enforcement (`db2licm`):** Db2 ships with an unlicensed 90-day trial certificate. To avoid database access restrictions or licensing audits, a production license file (`.lic`) must be applied via `db2licm -a`.
+2. **License Enforcement & Architect Rules (`db2licm`):** Db2 ships with an unlicensed 90-day trial certificate. Production deployments must register a valid license (`.lic`) via `db2licm -a` aligned with edition entitlements (**Community**, **Standard** VPC/memory caps, **Advanced** unlimited VPC/RAM/DPF/pureScale). For HADR architectures, verify whether the Standby is strictly idle (warm failover) or active (**Reads on Standby `DB2_HADR_ROS`**, which generally requires full VPC licensing!).
 3. **The `sqllib` Directory & `db2profile`:** When `db2icrt` runs, it creates symbolic links and control files in the instance owner's home directory under `~/sqllib`. Sourcing `~/sqllib/db2profile` in `.bashrc` configures `$PATH`, `$DB2INSTANCE`, and `$LD_LIBRARY_PATH`. Without this step, all `db2` commands fail with `command not found`.
 
 ---

@@ -64,7 +64,7 @@ erDiagram
    - Large multi-terabyte tables (e.g., 7-year ledger/orders) should be partitioned by date (`PARTITION BY RANGE (order_dt) (STARTING '2025-01-01' ENDING '2026-12-31' EVERY 1 MONTH)`).
    - Enables instant **partition roll-in (`ALTER TABLE ... ATTACH PARTITION`)** and **instant zero-logging roll-out (`ALTER TABLE ... DETACH PARTITION`)** instead of slow multi-hour `DELETE` purges, plus single-partition `REORG ... ON DATA PARTITION`!
 3. **Covering Indexes (`INCLUDE` Columns):** Adding non-key columns to an index via `INCLUDE (col3, col4)` stores those data values directly in the leaf pages of the index tree. Queries selecting `col1, col2, col3` execute via an **Index-Only Scan (`IXSCAN`)**, bypassing table page fetches entirely!
-4. **Identity Columns & Sequence Cache:** `GENERATED ALWAYS AS IDENTITY (START WITH 1 INCREMENT BY 1 CACHE 50)` generates sequential primary keys. In high-concurrency or pureScale environments, `CACHE 20` (default) creates catalog latch contention; setting `CACHE 100` or higher reduces catalog updates by 80%.
+4. **Identity Columns, Sequence Cache & Inline LOBs (`INLINE LENGTH`):** `GENERATED ALWAYS AS IDENTITY (START WITH 1 INCREMENT BY 1 CACHE 50)` generates sequential primary keys. In high-concurrency or pureScale environments, `CACHE 20` (default) creates catalog latch contention; setting `CACHE 100` or higher reduces catalog updates by 80%. For small JSON/XML/LOB columns (`CLOB`/`BLOB`), specifying **`INLINE LENGTH <bytes>`** stores payloads that fit directly inside the base row page (avoiding a separate `LONG_TBSPACE` I/O hop!).
 
 ---
 

@@ -68,6 +68,8 @@ flowchart TD
 2. **Utility Throttling (`UTIL_IMPACT_LIMIT`):** Caps OLTP impact during `BACKUP` and `RUNSTATS` invoked with `UTIL_IMPACT_PRIORITY` (`F-04`).
 3. **Prefetchers & Page Cleaners (`NUM_IOSERVERS`, `NUM_IOCLEANERS`):**
    - `AUTOMATIC` is optimal for almost all Linux/NVMe deployments. Only tune manually if `db2pd -edus` / `MON_GET_BUFFERPOOL` shows dirty-page victim steals (`POOL_DRTY_PG_STEAL_CLNS > 0`), indicating `NUM_IOCLEANERS` isn't flushing fast enough.
+4. **Adaptive Workload Manager (`WLM_ADMISSION_CTRL`):**
+   - For analytical/mixed workloads, Db2 12.1 supports Adaptive WLM (`UPDATE DB CFG USING WLM_ADMISSION_CTRL YES`), which automatically queues heavy queries based on actual CPU and sort/memory reservations instead of static counts. Note: `WLM_ADMISSION_CTRL = YES` requires fixed (non-`AUTOMATIC`) `SHEAPTHRES_SHR` and `SORTHEAP` so the admission controller knows the exact memory budget!
 
 ---
 

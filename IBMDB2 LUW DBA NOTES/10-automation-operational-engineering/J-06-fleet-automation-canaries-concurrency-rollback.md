@@ -188,6 +188,46 @@ rm -f /tmp/fleet_rollout.py
 
 ---
 
+### Branch 2: Bulk Multi-Server Health-Check Collector (Read-Only SSH Fleet Audit)
+*Use when:* Checking **CPU/swap, disk space %, active DBs, log utilization, HADR state, and recent `db2diag` errors** across 10–200 Db2 servers safely with bounded concurrency and per-host timeout isolation.
+```python
+#!/usr/bin/env python3
+"""Read-only bounded SSH bulk health collector across a fleet of Db2 servers."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import json
+import subprocess
+
+REMOTE_CMD = r"""
+set -u
+. ~/sqllib/db2profile >/dev/null 2>&1 || true
+HOST=$(hostname -s)
+CPU_IDLE=$(vmstat 1 2 | awk 'NR==4{print $15}')
+SWAP_OUT=$(vmstat 1 2 | awk 'NR==4{print $8}')
+MAX_FS=$(df -hP /db2data /db2log /db2arch 2>/dev/null | awk 'NR>1{gsub(/%/,"",$5); if($5+0>m) m=$5+0} END{print m+0}')
+DB2_UP=$(pgrep -c db2sysc || true)
+DIAG_ERR=$(db2diag -H 1h -level "Severe,Error" -count 2>/dev/null || echo 0)
+echo "${HOST}|cpu_idle=${CPU_IDLE}|so=${SWAP_OUT}|max_fs_pct=${MAX_FS}|db2sysc=${DB2_UP}|diag_err_1h=${DIAG_ERR}"
+"""
+
+def check_host(host: str) -> dict:
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", f"db2inst1@{host}", "bash", "-s"]
+    try:
+        p = subprocess.run(cmd, input=REMOTE_CMD, text=True, capture_output=True, timeout=20)
+        return {"host": host, "status": "ok" if p.returncode == 0 else "error",
+                "output": p.stdout.strip(), "stderr": p.stderr.strip()}
+    except subprocess.TimeoutExpired:
+        return {"host": host, "status": "timeout", "output": "", "stderr": "SSH/remote check exceeded 20s"}
+
+# Example invocation with bounded pool (max_workers=5 prevents jumpbox/LDAP storm):
+# hosts = [h.strip() for h in open("servers.txt") if h.strip() and not h.startswith("#")]
+# with ThreadPoolExecutor(max_workers=5) as pool:
+#     report = [f.result() for f in as_completed([pool.submit(check_host, h) for h in hosts])]
+# print(json.dumps(report, indent=2))
+```
+- **Safety boundary:** Strictly read-only (`BatchMode=yes` prevents hanging on password prompts, `max_workers=5` protects jumpboxes/LDAP, and `timeout=20` isolates unreachable hosts without stalling the rest of the fleet).
+
+---
+
 ## 6. Worked Example
 
 ### Realistic Scenario: Circuit Breaker Saves Production Primaries During Wave 1

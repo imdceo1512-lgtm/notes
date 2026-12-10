@@ -146,6 +146,18 @@ systemctl disable --now db2-health-report.timer
 
 ---
 
+### Branch 2: Hardened `crontab` Entry (Legacy Linux / AIX Systems)
+When `systemd` timers are unavailable (e.g., AIX or legacy RHEL), harden `crontab -e` for `db2inst1` with explicit `PATH`, non-blocking `flock -n` (`J-02`), `timeout`, log rotation, and zero hardcoded secrets:
+```cron
+# Run every 15 minutes with lock + timeout + explicit db2profile inside script
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+*/15 * * * * /usr/bin/flock -n /tmp/db2_health.lock /usr/bin/timeout -k 5 120 /home/db2inst1/scripts/db2_health_report.sh --execute >> /home/db2inst1/logs/health_cron.log 2>&1
+```
+- **Verify & Rollback:** List active cron entries with `crontab -l`; comment out the line (`crontab -e`) if the job must be paused during maintenance.
+
+---
+
 ## 6. Worked Example
 
 ### Realistic Scenario: Troubleshooting a Cron Job That "Works Manually, Fails in Cron"

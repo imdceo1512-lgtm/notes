@@ -190,8 +190,8 @@ DB20000I  The UPDATE DATABASE CONFIGURATION command completed successfully.
 - **Diagnostic Signature:** Multiple active databases have `DATABASE_MEMORY = AUTOMATIC` with `SELF_TUNING_MEM = ON` competing inside one shared `INSTANCE_MEMORY`.
 - **Root Cause:** STMM tunes inside a single database well, but two independent STMM instances on one host can oscillate when workloads alternate peaks.
 - **Safe Correction:**
-  1. Pin minimum bufferpool floors (`ALTER BUFFERPOOL IBMDEFAULTBP SIZE 40000 AUTOMATIC`—Wait: in Db2, set fixed `DATABASE_MEMORY` ceilings per database so `LABDB` and `RPTDB` have guaranteed RAM slices, e.g. 20 GB and 10 GB!).
-  2. Or keep `SELF_TUNING_MEM = ON` on the primary database and use fixed sizing on small secondary databases.
+  1. Set explicit `DATABASE_MEMORY` ceilings per database (or keep `SELF_TUNING_MEM = ON` on the primary OLTP database and fixed bufferpool/memory sizing on secondary databases) so `LABDB` and `RPTDB` each have guaranteed RAM slices (e.g., `20 GB` and `10 GB`).
+  2. Verify `DB2_USE_ALTERNATE_PAGE_CLEANING` (enabled by default in Db2 12.1 for proactive background page cleaning, superseding manual `CHNGPGS_THRESH` tuning unless explicitly disabled).
 - **Recheck:** Inspect `stmm.log` and confirm stable bufferpool residency.
 - **Unsafe Fix to Avoid:** Never set `DATABASE_MEMORY` sums above `INSTANCE_MEMORY` or physical RAM (`A-03` OOM killer risk!).
 
@@ -209,6 +209,21 @@ DB20000I  The UPDATE DATABASE CONFIGURATION command completed successfully.
   2. Work with developers to convert dynamic SQL to parameterized prepared statements (`WHERE id = ?`).
 - **Recheck:** Verify `PKG_CACHE_INSERTS / PKG_CACHE_LOOKUPS` drops below `5%`.
 - **Unsafe Fix to Avoid:** Never ignore `PKG_CACHE_INSERTS ≈ PKG_CACHE_LOOKUPS`; compiling every query wastes massive CPU even when `PCKCACHESZ` doesn't throw `SQL0973N`.
+
+### Issue 3: User Jobs Fail with `SQL1218N` (Bufferpool Full) or `SQL0955C` (Sort Memory Exhausted)
+- **Symptom:** Concurrent batch/reporting jobs fail with `SQL1218N` ("There are no pages currently available in buffer pool") or `SQL0955C` ("Sort memory cannot be allocated to process the statement").
+- **Evidence Collection:**
+  ```bash
+  db2 "SELECT BP_NAME, NPAGES, PAGESIZE FROM SYSCAT.BUFFERPOOLS"
+  db2 "SELECT MEMORY_POOL_TYPE, MEMORY_POOL_USED/1024 AS USED_MB, MEMORY_POOL_HWM/1024 AS HWM_MB FROM TABLE(MON_GET_MEMORY_POOL('DATABASE', -2))"
+  db2 "GET DB CFG FOR LABDB SHOW DETAIL" | grep -iE "SORTHEAP|SHEAPTHRES_SHR|SELF_TUNING_MEM"
+  ```
+- **Diagnostic Signature:** Bufferpool is fixed at a tiny page count (e.g. `NPAGES = 250`) under high concurrent pinned pages (`SQL1218N`), OR `SORTHEAP` / `SHEAPTHRES_SHR` / `INSTANCE_MEMORY` cannot satisfy a large sort/hash join (`SQL0955C`).
+- **Safe Correction:**
+  1. For `SQL1218N`, expand the affected bufferpool (`db2 "ALTER BUFFERPOOL <bp> IMMEDIATE SIZE AUTOMATIC"` or raise `NPAGES`) while keeping total `DATABASE_MEMORY` within `INSTANCE_MEMORY`.
+  2. For `SQL0955C`, switch `SORTHEAP` / `SHEAPTHRES_SHR` to `AUTOMATIC` under `SELF_TUNING_MEM=ON` (or raise fixed `SHEAPTHRES_SHR` if using `WLM_ADMISSION_CTRL`), and throttle concurrent heavy queries with WLM (`H-07`).
+- **Recheck:** Re-run the failing user job and verify zero `SQL1218N`/`SQL0955C` entries in `db2diag.log`.
+- **Unsafe Fix to Avoid:** Never set `ALTER BUFFERPOOL` larger than available RAM—always confirm `free -m` and `INSTANCE_MEMORY` headroom first (`A-03`).
 
 ---
 

@@ -59,7 +59,7 @@ flowchart LR
    - **CLP Directory:** Two-step catalog (`CATALOG TCPIP NODE` maps alias -> host:port; `CATALOG DB` maps alias -> node). Note: CLP caches directories in memory; changes require `db2 terminate` to refresh!
    - **`db2dsdriver.cfg`:** Modern XML file used by CLI, ODBC, .NET, PHP, Python (`ibm_db`), and Data Server Driver packages without needing a full Db2 client instance. Supports **ACR** (`<acr>`), **WLB** (`<wlb>`), and TLS settings natively.
 2. **JDBC Type 4 vs. Type 2:** Always use **Type 4** pure-Java thin driver (`com.ibm.db2.jcc.DB2Driver` with `jdbc:db2://host:port/DBNAME`) in modern applications; it requires no native C libraries or local `sqllib` installation.
-3. **Automatic Client Reroute (ACR):** Configured on the server (`UPDATE ALTERNATE SERVER FOR DATABASE LABDB USING HOSTNAME ... PORT ...`) and cached by the client upon first successful connection. If the primary fails or HADR executes a takeover, the client receives `SQL30108N` (reconnected) or transparently retries against the alternate server.
+3. **Automatic Client Reroute (ACR) & Seamless Failover (`enableSeamlessFailover`):** Configured on the server (`UPDATE ALTERNATE SERVER FOR DATABASE LABDB USING HOSTNAME ... PORT ...`) and cached by the client upon first successful connection. If the primary fails or HADR executes a takeover, standard ACR throws **`SQL30108N`** (reconnected cleanly—application must retry the aborted transaction). For read-only/idempotent workloads using JDBC or CLI/ODBC, setting **`enableSeamlessFailover=1` (JDBC) / `enableSeamlessAcr` (`db2dsdriver.cfg`)** allows the driver to retry transparently without throwing an error **only** when the failure occurred outside an uncommitted transaction with no open held cursors or temp tables.
 
 ---
 

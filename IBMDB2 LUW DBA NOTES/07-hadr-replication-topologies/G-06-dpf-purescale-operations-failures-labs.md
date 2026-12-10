@@ -68,7 +68,7 @@ flowchart TD
 ### Track 2 — Db2 pureScale:
 - **Data Ownership:** All members (`0, 1, ...`) read and write the **exact same database** simultaneously on shared GPFS/IBM Storage Scale disks (`100%` of data visible to every member!).
 - **Cluster Caching Facility (CF):** Dual CFs (`128 PRIMARY`, `129 PEER`) maintain the **Group Buffer Pool (GBP)**, **Global Lock Manager (GLM)**, and **Shared Communication Area (SCA)** over RDMA.
-- **Command Scope (`db2instance` / `db2cluster`):** Single-command `BACKUP DB`, `START`, or `db2start member 1` coordinates via the cluster manager (Pacemaker / TSA + GPFS). If Member 1 crashes, **Member 0 performs Member Crash Recovery (MCR) on Member 1's log stream in seconds** while clients seamlessly continue via WLB!
+- **Command Scope (`db2instance` / `db2cluster` / `db2cm`):** Single-command `BACKUP DB`, `START`, or `db2start member 1` coordinates via the cluster manager (Pacemaker `db2cm` / TSA + GPFS). Always configure an odd-node quorum tiebreaker (`db2cm -set -tiebreaker -disk` or GPFS **tiebreaker** disk / `QDevice`) so an even 2-member + 2-CF cluster survives a single-rack failure without losing quorum. If Member 1 crashes, **Member 0 performs Member Crash Recovery (MCR) on Member 1's log stream in seconds** while clients seamlessly continue via WLB!
 
 ---
 

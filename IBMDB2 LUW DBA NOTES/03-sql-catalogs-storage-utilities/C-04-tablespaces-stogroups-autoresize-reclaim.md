@@ -58,9 +58,10 @@ flowchart TD
 ```
 
 ### Critical Storage Mechanisms:
-1. **Extent Size & Page Size:** A **Page** (4K, 8K, 16K, or 32K) is the fundamental unit of disk I/O. An **Extent** is a contiguous block of pages (e.g. 32 pages) allocated to a table or index. All containers in a tablespace strip extents evenly across all storage group paths.
-2. **High Water Mark (HWM):** The highest page number ever allocated in a tablespace. Even if 80% of rows in a table are deleted, disk space **cannot be returned to the OS** if a single active extent resides at the HWM!
-3. **Extent Reclamation Workflow:**
+1. **Extent Size, Prefetch & Caching (`EXTENTSIZE`, `PREFETCHSIZE`, `NO FILE SYSTEM CACHING`):** A **Page** (`4K`, `8K`, `16K`, or `32K`) is the unit of I/O. **`EXTENTSIZE`** (e.g., `32` pages) controls how many pages are written to one container before striping to the next (`EXTENTSIZE` should match underlying RAID stripe size). **`PREFETCHSIZE AUTOMATIC`** scales read-ahead dynamically across storage paths (`db2pfchr` EDUs). On Linux XFS/SANs, **`NO FILE SYSTEM CACHING`** (Direct I/O, default for SMS/DMS/Automatic Storage data tablespaces) prevents OS double-buffering; only enable `FILE SYSTEM CACHING` on `TEMPSPACE` if explicitly benchmarked.
+2. **Multi-Tier Storage Groups (`DATA TAG`):** Enterprises separate hot NVMe storage (`CREATE STOGROUP sg_nvme ON '/nvme1' DATA TAG 1`) from cold SAS/archive storage (`CREATE STOGROUP sg_cold ON '/sas1' DATA TAG 3`) and bind hot vs cold tablespaces (`USING STOGROUP sg_nvme`) so WLM and architects can govern tier placement cleanly!
+3. **High Water Mark (HWM):** The highest page number ever allocated in a tablespace. Even if 80% of rows in a table are deleted, disk space **cannot be returned to the OS** if a single active extent resides at the HWM!
+4. **Extent Reclamation Workflow:**
    - **Step 1:** Reorganize or move tables/indexes holding extents at the top of the tablespace.
    - **Step 2:** Lower High Water Mark: `ALTER TABLESPACE <ts> LOWER HIGH WATER MARK`.
    - **Step 3:** Release free extents back to the OS: `ALTER TABLESPACE <ts> REDUCE MAX`.

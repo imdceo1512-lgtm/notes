@@ -59,6 +59,9 @@ flowchart TD
    - Suppose `/db2data` is `1,000 GB` with `700 GB` used (`30%` free!). Sounds healthy—until you run Classic offline `REORG` on a `400 GB` table (`APP.TRANSACTIONS`), which needs `400 GB` shadow copy + `TEMPSPACE`! Always reserve **at least `2x` your single largest table's physical size** (or separate `TEMPSPACE` onto a generous mount) plus 20% filesystem safety slack!
 4. **Network & HADR Bandwidth Rule:**
    - Do **not** size HADR WAN bandwidth for *average* daily log rate! Size for **peak batch / `REORG` / `LOAD` log generation rate** (MB/sec)—otherwise HADR falls hours behind every night during maintenance!
+5. **Architect Multi-Tenant & Licensing Boundaries:**
+   - **Separate Instances vs. Multiple DBs vs. Single-DB Schemas:** Use **separate instances** (`db2inst1`, `db2inst2`) when strict OS/kernel/fix-pack/restart isolation is required; use **multiple DBs in 1 instance** when sharing binaries (`INSTANCE_MEMORY`) with independent backup/HADR lifecycles (remember to cap `DATABASE_MEMORY` so STMM does not oscillate across DBs!); use **schemas + WLM + RCAC/LBAC in 1 DB** for high-density SaaS multi-tenancy.
+   - **Licensing Check (`db2licm -l`):** Size **Virtual Processor Cores (VPC)** across Primary and active HADR Standbys (if `DB2_HADR_ROS` reads-on-standby is enabled, the Standby is active and typically requires full VPC licensing; verify edition caps for Standard vs Advanced!).
 
 ---
 
