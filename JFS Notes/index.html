@@ -122,7 +122,7 @@
     </header>
     <main><label for="jfsSearch">Search these notes</label><input class="searchbox" id="jfsSearch" type="search"
             placeholder="e.g. Core Java, database concepts">
-        <p id="jfsCount" aria-live="polite">3 notes available</p>
+        <p id="jfsCount" aria-live="polite">4 resources available</p>
         <p id="jfsEmpty" class="empty" style="display:none">No matching notes found.</p>
         <h2>Contents</h2><a class="note" href="Core%20Java.html"><span class="icon"
                 aria-hidden="true">☕</span><span><strong>Core Java</strong><small>Open the Core Java study
@@ -139,7 +139,7 @@
                     in your browser</small></span></a>
     </main>
     <footer>Java Full Stack Notes · <a href="../index.html">Back to all topics</a></footer>
-    <script>const jfsSearch = document.getElementById('jfsSearch'), jfsCards = [...document.querySelectorAll('main .note')], jfsEmpty = document.getElementById('jfsEmpty'), jfsCount = document.getElementById('jfsCount'); function jfsTokens(s) { return s.toLocaleLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(Boolean) } jfsSearch.addEventListener('input', () => { const q = jfsTokens(jfsSearch.value); let n = 0; jfsCards.forEach(card => { const hay = jfsTokens(card.textContent + ' ' + card.getAttribute('href')); const match = q.every(term => hay.some(word => word.includes(term))); card.style.display = match ? 'flex' : 'none'; if (match) n++ }); jfsEmpty.style.display = n ? "none" : "block"; jfsCount.textContent = q.length ? (n ? String(n) + " matching note" + (n === 1 ? "" : "s") : "No matching notes found.") : "3 notes available" });</script>
+    <script>const jfsSearch = document.getElementById('jfsSearch'), jfsCards = [...document.querySelectorAll('main .note')], jfsEmpty = document.getElementById('jfsEmpty'), jfsCount = document.getElementById('jfsCount'); function jfsTokens(s) { return s.toLocaleLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(Boolean) } jfsSearch.addEventListener('input', () => { const q = jfsTokens(jfsSearch.value); let n = 0; jfsCards.forEach(card => { const hay = jfsTokens(card.textContent + ' ' + card.getAttribute('href')); const match = q.every(term => hay.some(word => word.includes(term))); card.style.display = match ? 'flex' : 'none'; if (match) n++ }); jfsEmpty.style.display = n ? "none" : "block"; jfsCount.textContent = q.length ? (n ? String(n) + " matching resource" + (n === 1 ? "" : "s") : "No matching resources found.") : "4 resources available" });</script>
 </body>
 
 </html>
